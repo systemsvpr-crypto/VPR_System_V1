@@ -7,7 +7,7 @@ import { DatePicker } from '@/components/ui/date-picker';
 import { Dropdown } from '@/components/ui/dropdown';
 import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter } from '@/components/ui/modal';
 import { createIndent, generateNextIndentNumber, getPackagingSize } from '../../../services/purchaseService';
-import { sanitizeQtyInput, roundQty } from '@/lib/qty';
+import { sanitizeQtyInput, roundQty, normalizeBulkUnit } from '@/lib/qty';
 import { parseFileDate } from '@/lib/parseFileDate';
 import ProductModal from '../../Master/components/ProductModal';
 import VendorModal from '../../Master/components/VendorModal';
@@ -269,8 +269,7 @@ const BulkIndentProductsModal = ({ isOpen, onClose, user, products = [], godowns
           // above is treated as entered in that unit; otherwise it falls
           // back to the matched product's own master unit (Qty read as-is,
           // same behavior as before this column existed).
-          const rawUnit = unitKey ? String(row[unitKey] || '').trim().toLowerCase() : '';
-          const fileUnit = rawUnit === 'bag' || rawUnit === 'kg' ? rawUnit : '';
+          const fileUnit = unitKey ? normalizeBulkUnit(row[unitKey]) : '';
 
           const parsedDate = parseFileDate(rawDate) || defaultDate;
           const matchedProd = products.find(p => normalizeKey(p.name) === normalizeKey(rawProd));
@@ -292,7 +291,7 @@ const BulkIndentProductsModal = ({ isOpen, onClose, user, products = [], godowns
             product_id: matchedProd ? matchedProd.product_id : '',
             rate: rawRate,
             quantity: rawQty > 0 ? String(rawQty) : '1',
-            direct_indent_unit: fileUnit || (matchedProd?.unit || '').toLowerCase(),
+            direct_indent_unit: fileUnit || normalizeBulkUnit(matchedProd?.unit) || (matchedProd?.unit || '').toLowerCase(),
             process_type: 'direct',
             remarks: rawRemarks,
           };
@@ -334,7 +333,7 @@ const BulkIndentProductsModal = ({ isOpen, onClose, user, products = [], godowns
       // own Unit column), so that pick isn't silently overwritten.
       if (field === 'product_id') {
         const product = allProducts.find(p => p.product_id === value);
-        return { ...row, product_id: value, direct_indent_unit: row.direct_indent_unit || (product?.unit || '').toLowerCase() };
+        return { ...row, product_id: value, direct_indent_unit: row.direct_indent_unit || normalizeBulkUnit(product?.unit) || (product?.unit || '').toLowerCase() };
       }
       return { ...row, [field]: value };
     }));
@@ -346,7 +345,7 @@ const BulkIndentProductsModal = ({ isOpen, onClose, user, products = [], godowns
 
   // Unit defaults to the product's master unit; Qty (raw, as typed in that
   // unit) is the row's own `quantity` field.
-  const getRowUnit = (row, product) => row.direct_indent_unit || (product?.unit || '').toLowerCase();
+  const getRowUnit = (row, product) => row.direct_indent_unit || normalizeBulkUnit(product?.unit) || (product?.unit || '').toLowerCase();
   const getRowRawQty = (row) => row.quantity ?? '';
 
   // Indent Qty is auto-calculated from the Unit + Qty inputs, converted into

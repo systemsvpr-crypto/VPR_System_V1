@@ -26,3 +26,18 @@ export const sanitizeQtyInput = (raw) => {
 // never rounds it away like toFixed(0) would.
 export const formatQty = (value) =>
   (Number(value) || 0).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+
+/**
+ * Normalizes bulk-import unit strings (e.g. "KGS", "kg.", "Kilograms", "Bags", "bg")
+ * to canonical 'kg' or 'bag', returning '' when empty or unrecognized.
+ */
+export const normalizeBulkUnit = (rawUnit) => {
+  const cleaned = String(rawUnit ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[.\s_-]+/g, '');
+  if (!cleaned) return '';
+  if (/^(kgs?|kilograms?)$/.test(cleaned)) return 'kg';
+  if (/^(bags?|bgs?)$/.test(cleaned)) return 'bag';
+  return '';
+};

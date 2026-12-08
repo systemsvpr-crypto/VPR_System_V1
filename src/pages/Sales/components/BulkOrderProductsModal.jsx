@@ -7,7 +7,7 @@ import { DatePicker } from '@/components/ui/date-picker';
 import { Dropdown } from '@/components/ui/dropdown';
 import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter } from '@/components/ui/modal';
 import { createOrder, createDirectOrder, generateMultipleOrderNumbers, convertQtyToMasterUnit, convertQtyFromMasterUnit } from '../../../services/salesService';
-import { sanitizeQtyInput, roundQty } from '@/lib/qty';
+import { sanitizeQtyInput, roundQty, normalizeBulkUnit } from '@/lib/qty';
 import { parseFileDate } from '@/lib/parseFileDate';
 import ProductModal from '../../Master/components/ProductModal';
 import CustomerModal from '../../Master/components/CustomerModal';
@@ -95,12 +95,12 @@ const getTodayLocal = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
-// Sales Order Bulk Upload only ever reads/imports the first 50 product rows
+// Sales Order Bulk Upload only ever reads/imports the first 2000 product rows
 // of an uploaded file — a deliberate cap for this modal specifically (not a
 // parsing limitation: the sheet itself is still read in full via
 // fixSheetRange, so this never silently loses rows to a stale file range,
-// it just intentionally keeps only the first 50 of however many exist).
-const MAX_IMPORT_ROWS = 50;
+// it just intentionally keeps only the first 2000 of however many exist).
+const MAX_IMPORT_ROWS = 2000;
 
 // sheet_to_json only reads as far as the worksheet's declared `!ref` (used
 // range) — some tools/templates leave that stamped smaller than the actual
@@ -224,7 +224,7 @@ const BulkOrderProductsModal = ({ isOpen, onClose, user, products = [], godowns 
     if (quickAddProductRow !== null) {
       setRawRows(prev => prev.map((row, i) => (
         i === quickAddProductRow
-          ? { ...row, product_id: product.product_id, Selected_Unit: row.Selected_Unit || (product.unit || '').toLowerCase() }
+          ? { ...row, product_id: product.product_id, Selected_Unit: row.Selected_Unit || normalizeBulkUnit(product.unit) || (product.unit || '').toLowerCase() }
           : row
       )));
     }
@@ -297,8 +297,7 @@ const BulkOrderProductsModal = ({ isOpen, onClose, user, products = [], godowns 
           // above is treated as entered in that unit; otherwise it falls
           // back to the matched product's own master unit (Qty read as-is,
           // same behavior as before this column existed).
-          const rawUnit = unitKey ? String(row[unitKey] || '').trim().toLowerCase() : '';
-          const fileUnit = rawUnit === 'bag' || rawUnit === 'kg' ? rawUnit : '';
+          const fileUnit = unitKey ? normalizeBulkUnit(row[unitKey]) : '';
 
           const parsedDate = parseFileDate(rawDate) || defaultDate;
           const matchedProd = products.find(p => normalizeKey(p.name) === normalizeKey(rawProd));
@@ -322,7 +321,7 @@ const BulkOrderProductsModal = ({ isOpen, onClose, user, products = [], godowns 
             product_id: matchedProd ? matchedProd.product_id : '',
             unit_price: effectivePrice,
             quantity: rawQty > 0 ? String(rawQty) : '1',
-            Selected_Unit: fileUnit || (matchedProd?.unit || '').toLowerCase(),
+            Selected_Unit: fileUnit || normalizeBulkUnit(matchedProd?.unit) || (matchedProd?.unit || '').toLowerCase(),
             process_type: processType,
           };
         }).filter(r => r.rawProductName || r.product_id);
@@ -372,7 +371,7 @@ const BulkOrderProductsModal = ({ isOpen, onClose, user, products = [], godowns 
         ...row,
         product_id: value,
         unit_price: newPrice,
-        Selected_Unit: row.Selected_Unit || (product?.unit || '').toLowerCase(),
+        Selected_Unit: row.Selected_Unit || normalizeBulkUnit(product?.unit) || (product?.unit || '').toLowerCase(),
       };
     } else if (field === 'customer_id') {
       const customer = allCustomers.find(c => c.customer_id === value);
@@ -405,7 +404,7 @@ const BulkOrderProductsModal = ({ isOpen, onClose, user, products = [], godowns 
   // default while state still thought nothing was selected, so switching
   // Unit silently no-op'd instead of re-basing Qty). Qty (raw, as typed in
   // that unit) is the row's own `quantity` field.
-  const getRowUnit = (row, product) => row.Selected_Unit || (product?.unit || '').toLowerCase() || 'bag';
+  const getRowUnit = (row, product) => row.Selected_Unit || normalizeBulkUnit(product?.unit) || (product?.unit || '').toLowerCase() || 'bag';
   const getRowRawQty = (row) => row.quantity ?? '';
 
   // Order Qty is auto-calculated from the Unit + Qty inputs, converted into
