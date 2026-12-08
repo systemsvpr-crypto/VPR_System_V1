@@ -16,6 +16,8 @@ const GodownProductsModal = ({ godown, date, loadAllProducts, onClose }) => {
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
 
+  const isDirect = Boolean(godown?.isDirect || godown?.godownName?.trim().toLowerCase() === 'direct');
+
   useEffect(() => {
     if (!godown) return;
     let cancelled = false;
@@ -28,15 +30,23 @@ const GodownProductsModal = ({ godown, date, loadAllProducts, onClose }) => {
         const list = (products || [])
           .map(p => {
             const g = (p.godowns || []).find(x => x.godownId === godown.godownId);
-            return g ? { productId: p.productId, productName: p.productName, unit: p.unit, ...g } : null;
+            if (!g) return null;
+            return {
+              productId: p.productId,
+              productName: p.productName,
+              unit: p.unit,
+              ...g,
+              stockIn: isDirect ? (g.directStockIn ?? 0) : g.stockIn,
+              stockOut: isDirect ? (g.directStockOut ?? 0) : g.stockOut,
+            };
           })
-          .filter(r => r && (r.opening || r.stockIn || r.stockOut || r.closing));
+          .filter(r => r && (isDirect ? (r.stockIn || r.stockOut) : (r.opening || r.stockIn || r.stockOut || r.closing)));
         setRows(list);
       })
       .catch(() => { if (!cancelled) toast.error('Failed to load godown products'); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [godown, date, loadAllProducts]);
+  }, [godown, date, isDirect, loadAllProducts]);
 
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -61,7 +71,9 @@ const GodownProductsModal = ({ godown, date, loadAllProducts, onClose }) => {
             <div>
               <h2 className="text-xl font-bold text-slate-800">{godown?.godownName}</h2>
               <p className="text-xs text-slate-500">
-                {godown?.godownType || 'Own'} godown · Stock on {date ? format(new Date(date), 'dd MMM yyyy') : '—'}
+                {isDirect
+                  ? `Direct transfer · Stock In/Out on ${date ? format(new Date(date), 'dd MMM yyyy') : '—'}`
+                  : `${godown?.godownType || 'Own'} godown · Stock on ${date ? format(new Date(date), 'dd MMM yyyy') : '—'}`}
               </p>
             </div>
           </div>
@@ -86,7 +98,11 @@ const GodownProductsModal = ({ godown, date, loadAllProducts, onClose }) => {
             </div>
           ) : filtered.length === 0 ? (
             <div className="py-12 text-center text-sm text-slate-400">
-              {search ? 'No products match your search.' : 'No stock or movement in this godown on this date.'}
+              {search
+                ? 'No products match your search.'
+                : isDirect
+                  ? 'No stock in/out movement in Direct on this date.'
+                  : 'No stock or movement in this godown on this date.'}
             </div>
           ) : (
             <div className="border border-slate-200 rounded-lg overflow-auto max-h-[55vh]">
@@ -95,10 +111,10 @@ const GodownProductsModal = ({ godown, date, loadAllProducts, onClose }) => {
                   <tr className="bg-slate-50 border-b border-slate-200">
                     <th className="text-left px-4 py-2.5 font-semibold text-slate-500 uppercase tracking-wider">Product</th>
                     <th className="text-center px-3 py-2.5 font-semibold text-slate-500 uppercase tracking-wider">Unit</th>
-                    <th className="text-center px-3 py-2.5 font-semibold text-slate-500 uppercase tracking-wider">Opening</th>
+                    {!isDirect && <th className="text-center px-3 py-2.5 font-semibold text-slate-500 uppercase tracking-wider">Opening</th>}
                     <th className="text-center px-3 py-2.5 font-semibold text-green-600 uppercase tracking-wider">Stock In</th>
                     <th className="text-center px-3 py-2.5 font-semibold text-red-500 uppercase tracking-wider">Stock Out</th>
-                    <th className="text-center px-3 py-2.5 font-semibold text-primary uppercase tracking-wider">Closing</th>
+                    {!isDirect && <th className="text-center px-3 py-2.5 font-semibold text-primary uppercase tracking-wider">Closing</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -108,19 +124,19 @@ const GodownProductsModal = ({ godown, date, loadAllProducts, onClose }) => {
                       <td className="px-3 py-2.5 text-center">
                         <span className="text-[10px] text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded uppercase font-medium">{r.unit || '—'}</span>
                       </td>
-                      <td className="px-3 py-2.5 text-center text-slate-600 tabular-nums">{formatNum(r.opening)}</td>
+                      {!isDirect && <td className="px-3 py-2.5 text-center text-slate-600 tabular-nums">{formatNum(r.opening)}</td>}
                       <td className="px-3 py-2.5 text-center text-green-600 tabular-nums">+{formatNum(r.stockIn)}</td>
                       <td className="px-3 py-2.5 text-center text-red-500 tabular-nums">-{formatNum(r.stockOut)}</td>
-                      <td className={`px-3 py-2.5 text-center font-semibold tabular-nums ${r.closing < 0 ? 'text-red-600' : 'text-primary'}`}>{formatNum(r.closing)}</td>
+                      {!isDirect && <td className={`px-3 py-2.5 text-center font-semibold tabular-nums ${r.closing < 0 ? 'text-red-600' : 'text-primary'}`}>{formatNum(r.closing)}</td>}
                     </tr>
                   ))}
                   <tr className="bg-slate-50 font-semibold sticky bottom-0">
                     <td className="px-4 py-2.5 text-slate-800">Total</td>
                     <td className="px-3 py-2.5"></td>
-                    <td className="px-3 py-2.5 text-center text-slate-800 tabular-nums">{formatNum(totals.opening)}</td>
+                    {!isDirect && <td className="px-3 py-2.5 text-center text-slate-800 tabular-nums">{formatNum(totals.opening)}</td>}
                     <td className="px-3 py-2.5 text-center text-green-700 tabular-nums">+{formatNum(totals.stockIn)}</td>
                     <td className="px-3 py-2.5 text-center text-red-600 tabular-nums">-{formatNum(totals.stockOut)}</td>
-                    <td className="px-3 py-2.5 text-center text-primary font-bold tabular-nums">{formatNum(totals.closing)}</td>
+                    {!isDirect && <td className="px-3 py-2.5 text-center text-primary font-bold tabular-nums">{formatNum(totals.closing)}</td>}
                   </tr>
                 </tbody>
               </table>

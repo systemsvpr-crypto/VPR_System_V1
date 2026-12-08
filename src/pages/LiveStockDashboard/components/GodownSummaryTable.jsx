@@ -28,10 +28,14 @@ const GodownSummaryTable = ({ godowns, totals, onGodownClick }) => (
                 <span className="text-xs bg-slate-100 text-slate-600 px-2 py-0.5 rounded">{g.godownType}</span>
               )}
             </td>
-            <td className="px-4 py-3 text-center text-slate-600 tabular-nums">{formatNum(g.opening)}</td>
+            <td className="px-4 py-3 text-center text-slate-600 tabular-nums">
+              {g.isDirect || g.opening === null ? <span className="text-slate-400">—</span> : formatNum(g.opening)}
+            </td>
             <td className="px-4 py-3 text-center text-green-600 tabular-nums">+{formatNum(g.stockIn)}</td>
             <td className="px-4 py-3 text-center text-red-500 tabular-nums">-{formatNum(g.stockOut)}</td>
-            <td className="px-4 py-3 text-center font-semibold text-primary tabular-nums">{formatNum(g.closing)}</td>
+            <td className="px-4 py-3 text-center font-semibold text-primary tabular-nums">
+              {g.isDirect || g.closing === null ? <span className="text-slate-400 font-normal">—</span> : formatNum(g.closing)}
+            </td>
           </tr>
         ))}
         <tr className="bg-slate-50 font-semibold">

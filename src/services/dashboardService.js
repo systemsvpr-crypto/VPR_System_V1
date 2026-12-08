@@ -1,5 +1,8 @@
 import { supabase, fetchAllRows, fetchAllRowsWithCount, fetchAllRowsInChunks, fetchRangeRowsWithCount } from '../supabase';
 
+export const isDirectGodown = (name) => name?.trim().toLowerCase() === 'direct';
+const DIRECT_SETTLEMENT_DATE = '2026-12-06';
+
 export const getAllGodowns = async () => {
   const { data, error } = await supabase
     .from('godowns')
@@ -119,15 +122,36 @@ export const getGodownSummary = async (date, signal) => {
     stockOutMap[gid] = (stockOutMap[gid] || 0) + Number(txn.qty);
   }
 
-  const buildRow = (godownId, godownName, godownType) => ({
-    godownId,
-    godownName,
-    godownType,
-    opening: openingMap[godownId] || 0,
-    stockIn: stockInMap[godownId] || 0,
-    stockOut: stockOutMap[godownId] || 0,
-    closing: (openingMap[godownId] || 0) + (stockInMap[godownId] || 0) - (stockOutMap[godownId] || 0),
-  });
+  // "Direct" is not a physical godown — it tracks direct factory/transporter-to-customer
+  // pass-through on the selected date without Opening/Closing.
+  // On 2026-12-06, pre-settlement net balance (1,067) was closed via OUT_GODOWN, so
+  // include opening on that day so Stock In (+1,067) matches Stock Out (-1,067).
+  const buildRow = (godownId, godownName, godownType) => {
+    const opening = openingMap[godownId] || 0;
+    const stockIn = stockInMap[godownId] || 0;
+    const stockOut = stockOutMap[godownId] || 0;
+    if (isDirectGodown(godownName)) {
+      return {
+        godownId,
+        godownName,
+        godownType,
+        isDirect: true,
+        opening: null,
+        stockIn: date === DIRECT_SETTLEMENT_DATE ? opening + stockIn : stockIn,
+        stockOut,
+        closing: null,
+      };
+    }
+    return {
+      godownId,
+      godownName,
+      godownType,
+      opening,
+      stockIn,
+      stockOut,
+      closing: opening + stockIn - stockOut,
+    };
+  };
 
   const rows = [];
   for (const g of godowns) {
@@ -145,12 +169,15 @@ export const getGodownSummary = async (date, signal) => {
     totalTransportQty += Number(d.received_quantity || 0);
   }
 
-  const totals = rows.reduce((acc, r) => ({
-    opening: acc.opening + r.opening,
-    stockIn: acc.stockIn + r.stockIn,
-    stockOut: acc.stockOut + r.stockOut,
-    closing: acc.closing + r.closing,
-  }), { opening: 0, stockIn: 0, stockOut: 0, closing: 0 });
+  const totals = rows.reduce((acc, r) => {
+    if (r.isDirect) return acc;
+    return {
+      opening: acc.opening + (r.opening || 0),
+      stockIn: acc.stockIn + (r.stockIn || 0),
+      stockOut: acc.stockOut + (r.stockOut || 0),
+      closing: acc.closing + (r.closing || 0),
+    };
+  }, { opening: 0, stockIn: 0, stockOut: 0, closing: 0 });
 
   return { godowns: rows, totals, transportTotal: totalTransportQty };
 };
@@ -325,11 +352,17 @@ export const getDashboardData = async (date, signal, options = {}) => {
       const stockOut = stockOutMap[key] || 0;
       const closing = opening + stockIn - stockOut;
       const current = currentBalanceMap[key] || 0;
+      const direct = isDirectGodown(godown.name);
 
       godownRows.push({
         godownId: godown.godown_id,
         godownName: godown.name,
         godownType: godown.godown_type || '',
+        ...(direct ? {
+          isDirect: true,
+          directStockIn: date === DIRECT_SETTLEMENT_DATE ? opening + stockIn : stockIn,
+          directStockOut: stockOut,
+        } : {}),
         opening,
         stockIn,
         stockOut,

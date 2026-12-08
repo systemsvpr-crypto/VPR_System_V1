@@ -54,6 +54,8 @@ const LiveStockDashboard = () => {
   const [data, setData] = useState([]);
   const [summaryData, setSummaryData] = useState({ godowns: [], totals: { opening: 0, stockIn: 0, stockOut: 0, closing: 0 } });
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
+  const [retryTick, setRetryTick] = useState(0);
   const [totalCount, setTotalCount] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -97,6 +99,7 @@ const LiveStockDashboard = () => {
     const controller = new AbortController();
     abortRef.current = controller;
     setLoading(true);
+    setLoadError(null);
     Promise.all([
       getGodownSummary(date, controller.signal),
       getDashboardData(date, controller.signal, {
@@ -110,16 +113,21 @@ const LiveStockDashboard = () => {
           setSummaryData(summary);
           setData(dashboard.data);
           setTotalCount(dashboard.total);
+          setLoadError(null);
           setLoading(false);
         }
       })
       .catch((err) => {
         if (err.name === 'AbortError' || err.message?.toLowerCase().includes('abort')) return;
+        console.error('Failed to load dashboard:', err);
         toast.error('Failed to load dashboard');
-        if (!controller.signal.aborted) setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoadError(err?.message || 'Failed to load dashboard data.');
+          setLoading(false);
+        }
       });
     return () => controller.abort();
-  }, [date, debouncedSearch, currentPage, effectivePageSize, visibleTabs, currentView]);
+  }, [date, debouncedSearch, currentPage, effectivePageSize, visibleTabs, currentView, retryTick]);
 
   const today = new Date().toISOString().split('T')[0];
 
@@ -209,12 +217,15 @@ const LiveStockDashboard = () => {
   }, [summaryData.godowns, godownTypeFilter]);
 
   const filteredSummaryTotals = useMemo(() => {
-    return filteredSummaryGodowns.reduce((acc, g) => ({
-      opening: acc.opening + g.opening,
-      stockIn: acc.stockIn + g.stockIn,
-      stockOut: acc.stockOut + g.stockOut,
-      closing: acc.closing + g.closing,
-    }), { opening: 0, stockIn: 0, stockOut: 0, closing: 0 });
+    return filteredSummaryGodowns.reduce((acc, g) => {
+      if (g.isDirect) return acc;
+      return {
+        opening: acc.opening + (g.opening || 0),
+        stockIn: acc.stockIn + (g.stockIn || 0),
+        stockOut: acc.stockOut + (g.stockOut || 0),
+        closing: acc.closing + (g.closing || 0),
+      };
+    }, { opening: 0, stockIn: 0, stockOut: 0, closing: 0 });
   }, [filteredSummaryGodowns]);
 
   const showSpinner = loading && data.length === 0;
@@ -322,6 +333,17 @@ const LiveStockDashboard = () => {
               <div className="p-12 text-center">
                 <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-primary mx-auto mb-3"></div>
                 <p className="text-sm text-slate-400">Loading dashboard data...</p>
+              </div>
+            ) : loadError && data.length === 0 ? (
+              <div className="p-12 text-center">
+                <div className="w-16 h-16 rounded-2xl bg-red-50 flex items-center justify-center mx-auto mb-4 border border-red-100">
+                  <BarChart3 size={32} className="text-red-300" />
+                </div>
+                <h3 className="text-base font-semibold text-slate-700 mb-1">Failed to load dashboard</h3>
+                <p className="text-sm text-slate-400 mb-4">{loadError}</p>
+                <Button variant="outline" size="sm" onClick={() => setRetryTick(t => t + 1)}>
+                  Retry
+                </Button>
               </div>
             ) : showEmpty ? (
               <div className="p-12 text-center">
