@@ -11,6 +11,7 @@ import { sanitizeQtyInput } from '@/lib/qty';
 import { canEditOrDelete } from '../../../lib/permissions';
 import TableScrollSync from '@/components/TableScrollSync';
 import { useConfirm } from '@/hooks/useConfirm';
+import { getPageSizeOptions, resolvePageSize } from '@/lib/pagination';
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
 
@@ -95,11 +96,13 @@ const VendorApprovalTable = ({ vendors, godowns, user, groups = [] }) => {
     });
   }, [indents, searchTerm, groups]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredIndents.length / pageSize));
+  const pageSizeOptions = getPageSizeOptions(filteredIndents.length, PAGE_SIZE_OPTIONS);
+  const effectivePageSize = resolvePageSize(pageSize, filteredIndents.length, PAGE_SIZE_OPTIONS);
+  const totalPages = Math.max(1, Math.ceil(filteredIndents.length / effectivePageSize));
   const currentIndents = useMemo(() => {
-    const start = (currentPage - 1) * pageSize;
-    return filteredIndents.slice(start, start + pageSize);
-  }, [filteredIndents, currentPage, pageSize]);
+    const start = (currentPage - 1) * effectivePageSize;
+    return filteredIndents.slice(start, start + effectivePageSize);
+  }, [filteredIndents, currentPage, effectivePageSize]);
 
   const allItems = useMemo(() =>
     indents.flatMap(i => i.purchase_indent_items || []),
@@ -904,16 +907,16 @@ const VendorApprovalTable = ({ vendors, godowns, user, groups = [] }) => {
           <div className="flex items-center gap-2">
             <span className="text-xs text-slate-500">Rows per page:</span>
             <select
-              value={pageSize}
+              value={effectivePageSize}
               onChange={(e) => setPageSize(Number(e.target.value))}
               className="border border-slate-300 rounded-md px-2 py-1 focus:outline-none focus:border-primary bg-white font-medium text-xs shadow-sm"
             >
-              {PAGE_SIZE_OPTIONS.map((val) => (
+              {pageSizeOptions.map((val) => (
                 <option key={val} value={val}>{val}</option>
               ))}
             </select>
             <span className="text-xs text-slate-500 whitespace-nowrap">
-              {filteredIndents.length > 0 ? (currentPage - 1) * pageSize + 1 : 0}-{Math.min(currentPage * pageSize, filteredIndents.length)} of {filteredIndents.length} indents
+              {filteredIndents.length > 0 ? (currentPage - 1) * effectivePageSize + 1 : 0}-{Math.min(currentPage * effectivePageSize, filteredIndents.length)} of {filteredIndents.length} indents
             </span>
           </div>
 

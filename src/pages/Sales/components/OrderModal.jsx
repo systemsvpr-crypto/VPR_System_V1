@@ -1,8 +1,8 @@
 import { useState, useEffect, useMemo } from 'react';
 import { ShoppingCart, X, Plus, Truck, ArrowRightCircle, Lock, Upload } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { createOrder, updateOrder, generateNextOrderNumber, convertQtyToMasterUnit, convertQtyFromMasterUnit } from '../../../services/salesService';
-import ProductStockPanel, { useGodownStock } from '@/components/ProductStockPanel';
+import { createOrder, updateOrder, generateNextOrderNumber, convertQtyToMasterUnit, convertQtyFromMasterUnit, calcKgLineAmount } from '../../../services/salesService';
+import ProductStockPanel, { useGodownStock, useUndispatchedOrderQty } from '@/components/ProductStockPanel';
 import ProductImsModal from '@/components/ProductImsModal';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -40,6 +40,7 @@ const OrderModal = ({ isOpen, onClose, user, onSuccess, editingOrder, products, 
   // Live godown stock, shown under each product row so the chance of
   // dispatching it can be judged while the order is being taken.
   const stockByProduct = useGodownStock(isOpen);
+  const pendingOrderByProduct = useUndispatchedOrderQty(isOpen, editingOrder?.order_id || null);
   const [imsProduct, setImsProduct] = useState(null); // IMS popup for a row's product
 
   // De-duplicated by id — see BulkOrderProductsModal for why this matters:
@@ -331,7 +332,13 @@ const OrderModal = ({ isOpen, onClose, user, onSuccess, editingOrder, products, 
   const totalAmount = useMemo(() => {
     return form.items.reduce((sum, item) => {
       const product = allProducts.find(p => p.product_id === item.product_id);
-      return sum + (Number(item.unit_price) || 0) * getComputedQty(item, product);
+      return sum + calcKgLineAmount(
+        item.unit_price,
+        getComputedQty(item, product),
+        product,
+        getItemUnit(item, product),
+        getItemRawQty(item),
+      );
     }, 0);
   }, [form.items, allProducts]);
 
@@ -447,7 +454,7 @@ const OrderModal = ({ isOpen, onClose, user, onSuccess, editingOrder, products, 
                         </select>
                       </div>
                       <div className="col-span-2">
-                        <label className="block text-xs font-medium text-slate-500 mb-1">Unit Price</label>
+                        <label className="block text-xs font-medium text-slate-500 mb-1">Unit Price (/KG)</label>
                         <Input type="number" step="0.01" min="0" placeholder="0.00"
                           value={item.unit_price} onChange={(e) => updateItem(i, 'unit_price', e.target.value)} disabled={itemLocked} />
                         {(() => {
@@ -484,8 +491,14 @@ const OrderModal = ({ isOpen, onClose, user, onSuccess, editingOrder, products, 
                           <X size={18} />
                         </button>
                       </div>
-                      <ProductStockPanel product={selectedProduct} stockByProduct={stockByProduct} godowns={godowns} requiredQty={computedQty}
-                        onShowIms={selectedProduct ? () => setImsProduct({ productId: selectedProduct.product_id, productName: selectedProduct.name }) : undefined} />
+                      <ProductStockPanel
+                        product={selectedProduct}
+                        stockByProduct={stockByProduct}
+                        godowns={godowns}
+                        requiredQty={computedQty}
+                        pendingOrderQty={selectedProduct ? (pendingOrderByProduct[selectedProduct.product_id] || 0) : 0}
+                        onShowIms={selectedProduct ? () => setImsProduct({ productId: selectedProduct.product_id, productName: selectedProduct.name }) : undefined}
+                      />
                     </div>
                     );
                   })}

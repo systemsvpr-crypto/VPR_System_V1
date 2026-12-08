@@ -2,6 +2,8 @@ import { useState, useEffect, useMemo } from 'react';
 import { Zap, X, Plus, Upload } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { createDirectOrder, generateNextOrderNumber, convertQtyToMasterUnit, convertQtyFromMasterUnit } from '../../../services/salesService';
+import ProductStockPanel, { useGodownStock, useUndispatchedOrderQty } from '@/components/ProductStockPanel';
+import ProductImsModal from '@/components/ProductImsModal';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { DatePicker } from '@/components/ui/date-picker';
@@ -39,6 +41,10 @@ const DirectOrderModal = ({ isOpen, onClose, user, onSuccess, products, godowns,
   const [productQuickAddOpen, setProductQuickAddOpen] = useState(false);
   const [customerQuickAddOpen, setCustomerQuickAddOpen] = useState(false);
   const [quickAddProductRow, setQuickAddProductRow] = useState(null); // items index that asked for a new product
+
+  const stockByProduct = useGodownStock(isOpen);
+  const pendingOrderByProduct = useUndispatchedOrderQty(isOpen);
+  const [imsProduct, setImsProduct] = useState(null);
 
   // De-duplicated by id — see BulkOrderProductsModal for why this matters:
   // once the parent syncs its own list back down as an updated prop, the same
@@ -328,7 +334,7 @@ const DirectOrderModal = ({ isOpen, onClose, user, onSuccess, products, godowns,
                         </select>
                       </div>
                       <div className="col-span-2">
-                        <label className="block text-xs font-medium text-slate-500 mb-1">Unit Price</label>
+                        <label className="block text-xs font-medium text-slate-500 mb-1">Unit Price (/KG)</label>
                         <Input type="number" step="0.01" min="0" placeholder="0.00"
                           value={item.unit_price} onChange={(e) => updateItem(i, 'unit_price', e.target.value)} />
                         {(() => {
@@ -365,6 +371,14 @@ const DirectOrderModal = ({ isOpen, onClose, user, onSuccess, products, godowns,
                           <X size={18} />
                         </button>
                       </div>
+                      <ProductStockPanel
+                        product={selectedProduct}
+                        stockByProduct={stockByProduct}
+                        godowns={godowns}
+                        requiredQty={computedQty}
+                        pendingOrderQty={selectedProduct ? (pendingOrderByProduct[selectedProduct.product_id] || 0) : 0}
+                        onShowIms={selectedProduct ? () => setImsProduct({ productId: selectedProduct.product_id, productName: selectedProduct.name }) : undefined}
+                      />
                     </div>
                     );
                   })}
@@ -429,6 +443,7 @@ const DirectOrderModal = ({ isOpen, onClose, user, onSuccess, products, godowns,
         onSuccess={handleCustomerQuickAdded}
         user={user}
       />
+      <ProductImsModal product={imsProduct} onClose={() => setImsProduct(null)} />
     </>
   );
 };

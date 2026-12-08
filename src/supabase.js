@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
+import { getSessionUser } from './store/authStore'
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
@@ -104,6 +105,7 @@ const getAppStage = () => {
   if (path.includes('/sales')) {
     if (tab === 'dispatch-planning') return 'Dispatch Planning';
     if (tab === 'smart-dispatch') return 'Smart Dispatch';
+    if (tab === 'production-planning') return 'Production Planning';
     if (tab === 'dispatch-completed') return 'Dispatch Completed';
     return 'Orders';
   }
@@ -119,7 +121,7 @@ const getAppStage = () => {
 // Tells the database which app user is making each data request, so its
 // triggers can record who created / edited / deleted a row. VPR logs in through
 // its own `users` table, not Supabase Auth, so the user rides along as request
-// headers. Read fresh from localStorage on every call; only data (REST)
+// headers. Read fresh from sessionStorage on every call; only data (REST)
 // requests are touched, and any failure here just sends the request unchanged.
 const withAppUser = (input, init = {}) => {
   try {
@@ -127,7 +129,7 @@ const withAppUser = (input, init = {}) => {
     if (url && url.includes('/rest/v1/')) {
       const method = String(init.method || (typeof input === 'string' ? 'GET' : input.method) || 'GET').toUpperCase();
       const target = typeof input === 'string' ? hideDeleted(url, method) : input;
-      const u = JSON.parse(localStorage.getItem('user') || 'null');
+      const u = getSessionUser();
       const headers = new Headers(init.headers || (typeof input === 'string' ? undefined : input.headers));
 
       if (u?.user_id) headers.set('x-app-user-id', encodeURIComponent(u.user_id));
@@ -211,4 +213,30 @@ export const fetchAllRowsWithCount = async (buildQuery) => {
     from += PAGE_SIZE;
   }
   return { data: rows, count };
+};
+
+// Fetches an arbitrary inclusive range `[from, to]` (potentially wider than
+// Supabase's 1000-row per-request cap) along with the exact total count.
+export const fetchRangeRowsWithCount = async (buildQuery, from, to) => {
+  const start = Math.max(0, Number(from) || 0);
+  const end = Number(to);
+  if (!Number.isFinite(end) || end < start) {
+    const { count, error } = await buildQuery().range(0, 0);
+    if (error) throw error;
+    return { data: [], count: count ?? 0 };
+  }
+  let rows = [];
+  let count = null;
+  let cursor = start;
+  while (cursor <= end) {
+    const chunkEnd = Math.min(cursor + PAGE_SIZE - 1, end);
+    const { data, error, count: c } = await buildQuery().range(cursor, chunkEnd);
+    if (error) throw error;
+    if (count === null && typeof c === 'number') count = c;
+    const chunk = data || [];
+    rows = rows.concat(chunk);
+    if (chunk.length < PAGE_SIZE) break;
+    cursor += PAGE_SIZE;
+  }
+  return { data: rows, count: count ?? rows.length };
 };

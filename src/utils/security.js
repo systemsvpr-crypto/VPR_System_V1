@@ -1,14 +1,13 @@
 /**
- * Security & LocalStorage Sanitizer
+ * Security & Storage Sanitizer
  * - Purges sensitive credentials (password_hash, passwords, tokens)
- * - Removes redundant keys (can_self_assign, email_id, phone, contact, empty keys)
- * - Ensures only essential session and view preference data remain in localStorage
+ * - Removes legacy localStorage auth state ('user', 'vpr-systems') so closing the tab always logs out
+ * - Validates and strips sensitive fields from sessionStorage auth state
  */
 export const sanitizeLocalStorage = () => {
-  if (typeof window === "undefined" || !window.localStorage) return;
+  if (typeof window === "undefined") return;
 
   try {
-    // 1. Remove credential, sensitive, or redundant loose keys
     const redundantOrSensitiveKeys = [
       "password",
       "password_hash",
@@ -21,11 +20,6 @@ export const sanitizeLocalStorage = () => {
       "hasSeenLanguageHint",
     ];
 
-    redundantOrSensitiveKeys.forEach((key) => {
-      localStorage.removeItem(key);
-    });
-
-    // 2. Remove keys that contain empty string, "null", or "undefined"
     const optionalKeys = [
       "designation",
       "profile_image",
@@ -35,58 +29,85 @@ export const sanitizeLocalStorage = () => {
       "page_access",
     ];
 
-    optionalKeys.forEach((key) => {
-      const val = localStorage.getItem(key);
-      if (val === "" || val === "null" || val === "undefined" || val === null) {
-        localStorage.removeItem(key);
-      }
-    });
+    if (window.localStorage) {
+      // Never retain VPR login state in localStorage across tabs/restarts
+      localStorage.removeItem("user");
+      localStorage.removeItem("vpr-systems");
 
-    // 3. Purge password_hash and password from 'user' in localStorage
-    const rawUser = localStorage.getItem("user");
-    if (rawUser) {
-      try {
-        const userObj = JSON.parse(rawUser);
-        if (userObj && typeof userObj === "object") {
-          let touched = false;
-          if ("password_hash" in userObj) {
-            delete userObj.password_hash;
-            touched = true;
-          }
-          if ("password" in userObj) {
-            delete userObj.password;
-            touched = true;
-          }
-          if (touched) {
-            localStorage.setItem("user", JSON.stringify(userObj));
-          }
+      redundantOrSensitiveKeys.forEach((key) => {
+        localStorage.removeItem(key);
+      });
+
+      optionalKeys.forEach((key) => {
+        const val = localStorage.getItem(key);
+        if (val === "" || val === "null" || val === "undefined" || val === null) {
+          localStorage.removeItem(key);
         }
-      } catch {
-        // Ignore parse error
-      }
+      });
     }
 
-    // 4. Purge password_hash and password from Zustand persisted store 'vpr-systems'
-    const rawVpr = localStorage.getItem("vpr-systems");
-    if (rawVpr) {
-      try {
-        const vprObj = JSON.parse(rawVpr);
-        if (vprObj?.state?.user) {
-          let touched = false;
-          if ("password_hash" in vprObj.state.user) {
-            delete vprObj.state.user.password_hash;
-            touched = true;
+    if (window.sessionStorage) {
+      redundantOrSensitiveKeys.forEach((key) => {
+        sessionStorage.removeItem(key);
+      });
+
+      // Purge password_hash and password from 'user' in sessionStorage
+      const rawUser = sessionStorage.getItem("user");
+      if (rawUser) {
+        try {
+          const userObj = JSON.parse(rawUser);
+          if (userObj && typeof userObj === "object") {
+            let touched = false;
+            if ("password_hash" in userObj) {
+              delete userObj.password_hash;
+              touched = true;
+            }
+            if ("password" in userObj) {
+              delete userObj.password;
+              touched = true;
+            }
+            if (touched) {
+              sessionStorage.setItem("user", JSON.stringify(userObj));
+            }
           }
-          if ("password" in vprObj.state.user) {
-            delete vprObj.state.user.password;
-            touched = true;
-          }
-          if (touched) {
-            localStorage.setItem("vpr-systems", JSON.stringify(vprObj));
-          }
+        } catch {
+          sessionStorage.removeItem("user");
         }
-      } catch {
-        // Ignore parse error
+      }
+
+      // Validate expiry & purge sensitive fields from Zustand persisted store 'vpr-systems' in sessionStorage
+      const rawVpr = sessionStorage.getItem("vpr-systems");
+      if (rawVpr) {
+        try {
+          const vprObj = JSON.parse(rawVpr);
+          const state = vprObj?.state;
+          const isExpired =
+            !state?.isAuthenticated ||
+            !state?.user ||
+            typeof state?.expiresAt !== "number" ||
+            Date.now() >= state.expiresAt;
+
+          if (isExpired) {
+            sessionStorage.removeItem("vpr-systems");
+            sessionStorage.removeItem("user");
+          } else if (state?.user) {
+            let touched = false;
+            if ("password_hash" in state.user) {
+              delete state.user.password_hash;
+              touched = true;
+            }
+            if ("password" in state.user) {
+              delete state.user.password;
+              touched = true;
+            }
+            if (touched) {
+              sessionStorage.setItem("vpr-systems", JSON.stringify(vprObj));
+            }
+          }
+        } catch {
+          sessionStorage.removeItem("vpr-systems");
+          sessionStorage.removeItem("user");
+        }
       }
     }
   } catch {

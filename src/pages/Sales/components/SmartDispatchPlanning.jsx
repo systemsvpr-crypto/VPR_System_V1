@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Warehouse, Users, Package, Truck, CheckCircle2, Search, Download, RefreshCw,
   RotateCcw, ChevronDown, ChevronRight, PencilLine, Hand, PauseCircle, Boxes,
-  ClipboardList, Sparkles, AlertCircle, Calendar, Printer,
+  ClipboardList, Calendar, Printer, Layers, PackageX,
 } from 'lucide-react';
 import { format } from 'date-fns';
 import toast from 'react-hot-toast';
@@ -17,6 +17,7 @@ import DispatchSlipModal from './DispatchSlipModal';
 
 const OVERRIDES_KEY = 'smart_dispatch_overrides';
 const PARTY_TYPES_KEY = 'smart_dispatch_party_types';
+const ALL_LOCATIONS = 'ALL';
 
 const DISPATCH_TYPES = [
   { value: 'planned', label: 'Planned Dispatch' },
@@ -81,7 +82,190 @@ const comparePriority = (a, b) => {
 // have a godown stay with that one.
 const lineAtLocation = (line, locationId) => !line.godownId || line.godownId === locationId;
 
-const computePlan = ({ lines, locationId, locationName, stockMap, inTransitMap = new Map(), overrides, partyTypes }) => {
+const getGodownsWithStock = (productId, stockMap, locations = [], excludeLocationId = null) =>
+  locations
+    .filter(loc => loc.godown_id !== excludeLocationId)
+    .map(loc => ({
+      godownId: loc.godown_id,
+      godownName: loc.name,
+      available: roundQty(Math.max(0, stockMap[productId]?.[loc.godown_id] ?? 0)),
+    }))
+    .filter(g => g.available > 0)
+    .sort((a, b) => (b.available - a.available) || a.godownName.localeCompare(b.godownName));
+
+const allocateProductLines = ({ sorted, overrides, getLeft, consume, getNoStockReason }) => {
+  const rankOf = new Map(sorted.map((l, i) => [l.itemId, i + 1]));
+  const result = new Map();
+
+  // 1. Manual edits are honoured first — recalculation never overwrites
+  //    them — but still can't exceed what's physically in the godown(s).
+  sorted.filter(l => overrides[l.itemId] !== undefined).forEach(l => {
+    const wanted = Math.min(roundQty(overrides[l.itemId]), l.remaining);
+    const canTake = roundQty(Math.max(0, Math.min(wanted, getLeft(l))));
+    const allocations = canTake > 0 ? consume(l, canTake) : [];
+    const qty = roundQty(allocations.reduce((s, a) => s + a.qty, 0));
+    const capped = qty < wanted;
+    result.set(l.itemId, {
+      suggested: qty,
+      manual: true,
+      capped,
+      godownAllocations: allocations,
+      reason: capped
+        ? `Manually edited to ${formatQty(wanted)} — capped at ${formatQty(qty)} (only that much stock left)`
+        : 'Manually edited by user',
+    });
+  });
+
+  // 2. Oldest first, smaller batch first: fully cover every order that fits.
+  const skipped = [];
+  sorted.filter(l => !result.has(l.itemId)).forEach(l => {
+    if (getLeft(l) >= l.remaining) {
+      const allocations = consume(l, l.remaining);
+      const rank = rankOf.get(l.itemId);
+      result.set(l.itemId, {
+        suggested: l.remaining,
+        manual: false,
+        godownAllocations: allocations,
+        reason: rank === 1
+          ? `Oldest order (${fmtDate(l.orderDate)}) — given first priority`
+          : `Priority #${rank} (ordered ${fmtDate(l.orderDate)}) — stock available`,
+      });
+    } else {
+      skipped.push(l);
+    }
+  });
+
+  // 3. Whatever stock is left is split partially among the bigger orders.
+  skipped.forEach(l => {
+    const canTake = roundQty(Math.max(0, Math.min(getLeft(l), l.remaining)));
+    const allocations = canTake > 0 ? consume(l, canTake) : [];
+    const qty = roundQty(allocations.reduce((s, a) => s + a.qty, 0));
+    let reason;
+    if (qty > 0) reason = `Partial — only ${formatQty(qty)} ${l.unit} left after higher-priority orders; ${formatQty(l.remaining - qty)} short`;
+    else if (!l.hasStock) reason = getNoStockReason(l);
+    else reason = 'Stock used up by older / smaller orders';
+    result.set(l.itemId, { suggested: qty, manual: false, godownAllocations: allocations, reason });
+  });
+
+  return result;
+};
+
+const buildPartyGroups = (lines, extraByParty = null) => {
+  const partyMap = new Map();
+  lines.forEach(l => {
+    if (!partyMap.has(l.partyName)) partyMap.set(l.partyName, []);
+    partyMap.get(l.partyName).push(l);
+  });
+  return [...partyMap.entries()].map(([partyName, pl]) => {
+    const pending = roundQty(pl.reduce((s, l) => s + l.remaining, 0));
+    const suggested = roundQty(pl.reduce((s, l) => s + l.suggested, 0));
+    const status = pl.every(l => l.status === 'full') ? 'full' : suggested > 0 ? 'partial' : 'none';
+    const extra = extraByParty?.get(partyName);
+    return {
+      partyName,
+      lines: [...pl].sort(comparePriority),
+      itemCount: new Set(pl.map(l => l.productId)).size,
+      orderCount: new Set(pl.map(l => l.orderNumber)).size,
+      pending,
+      suggested,
+      balance: roundQty(pending - suggested),
+      status,
+      hasManual: pl.some(l => l.manual),
+      oldest: pl.reduce((m, l) => (!m || new Date(l.orderDate) < new Date(m) ? l.orderDate : m), null),
+      noStockCount: extra?.count || 0,
+      noStockQty: extra?.qty || 0,
+    };
+  }).sort((a, b) => new Date(a.oldest || 0) - new Date(b.oldest || 0));
+};
+
+const finalizePlan = ({ allocated, excluded, items }) => {
+  const inStockLines = allocated.filter(l => l.hasStock);
+  const noStockLines = allocated.filter(l => !l.hasStock);
+
+  const noStockByParty = new Map();
+  noStockLines.forEach(l => {
+    const prev = noStockByParty.get(l.partyName) || { count: 0, qty: 0 };
+    noStockByParty.set(l.partyName, {
+      count: prev.count + 1,
+      qty: roundQty(prev.qty + l.remaining),
+    });
+  });
+
+  const parties = buildPartyGroups(allocated, noStockByParty);
+  const inStockParties = buildPartyGroups(inStockLines, noStockByParty);
+  const noStockParties = buildPartyGroups(noStockLines);
+
+  const sortedItems = [...items].sort((a, b) => a.productName.localeCompare(b.productName));
+  const inStockItems = [];
+  const noStockItems = [];
+
+  sortedItems.forEach(item => {
+    const itemInStockLines = item.lines.filter(l => l.hasStock);
+    const itemNoStockLines = item.lines.filter(l => !l.hasStock);
+    if (item.available > 0 && itemInStockLines.length > 0) {
+      inStockItems.push({
+        ...item,
+        lines: itemInStockLines,
+        parties: [...new Set(itemInStockLines.map(l => l.partyName))],
+        remainingOrders: itemInStockLines.filter(l => l.balance > 0).length,
+        remainingQty: roundQty(itemInStockLines.reduce((s, l) => s + l.balance, 0)),
+      });
+    }
+    if (itemNoStockLines.length > 0) {
+      noStockItems.push({
+        ...item,
+        lines: itemNoStockLines,
+        parties: [...new Set(itemNoStockLines.map(l => l.partyName))],
+        remainingOrders: itemNoStockLines.length,
+        remainingQty: roundQty(itemNoStockLines.reduce((s, l) => s + l.remaining, 0)),
+      });
+    }
+  });
+
+  const totalPending = roundQty(allocated.reduce((s, l) => s + l.remaining, 0));
+  const inStockPending = roundQty(inStockLines.reduce((s, l) => s + l.remaining, 0));
+  const noStockQty = roundQty(noStockLines.reduce((s, l) => s + l.remaining, 0));
+  const totalSuggested = roundQty(allocated.reduce((s, l) => s + l.suggested, 0));
+  const availableStock = roundQty(inStockItems.reduce((s, i) => s + i.available, 0));
+  const stockRemaining = roundQty(inStockItems.reduce((s, i) => s + i.balanceStock, 0));
+  const orderKeys = new Map();
+  allocated.forEach(l => {
+    const prev = orderKeys.get(l.orderNumber);
+    orderKeys.set(l.orderNumber, prev === undefined ? l.status === 'full' : prev && l.status === 'full');
+  });
+  const fullyDispatchedOrders = [...orderKeys.values()].filter(Boolean).length;
+
+  return {
+    allocated,
+    parties,
+    inStockParties,
+    noStockParties,
+    items: sortedItems,
+    inStockItems,
+    noStockItems,
+    excluded,
+    totals: {
+      parties: parties.length,
+      inStockParties: inStockParties.length,
+      noStockParties: noStockParties.length,
+      noStockCount: noStockLines.length,
+      noStockQty,
+      inStockPending,
+      availableStock,
+      stockRemaining,
+      pending: totalPending,
+      suggested: totalSuggested,
+      remaining: roundQty(totalPending - totalSuggested),
+      pct: totalPending > 0 ? Math.round((totalSuggested / totalPending) * 100) : 0,
+      orders: orderKeys.size,
+      fullyDispatchedOrders,
+      partialOrders: orderKeys.size - fullyDispatchedOrders,
+      manualEdits: allocated.filter(l => l.manual).length,
+    },
+  };
+};
+
+const computePlan = ({ lines, locationId, locationName, stockMap, inTransitMap = new Map(), overrides, partyTypes, locations = [] }) => {
   const locLines = lines.filter(l => lineAtLocation(l, locationId));
   const planned = [];
   const excluded = [];
@@ -97,58 +281,26 @@ const computePlan = ({ lines, locationId, locationName, stockMap, inTransitMap =
   const items = [];
 
   byProduct.forEach((productLines, productId) => {
-    const available = Math.max(0, stockMap[productId]?.[locationId] ?? 0);
+    const available = roundQty(Math.max(0, stockMap[productId]?.[locationId] ?? 0));
+    const otherGodowns = getGodownsWithStock(productId, stockMap, locations, locationId);
     const inTransit = inTransitMap.get(`${productId}_${locationId}`) || inTransitMap.get(String(productId)) || null;
     const recvQty = inTransit?.totalQty || 0;
     const recvDate = inTransit?.earliestDate || null;
     const inTransitLifts = inTransit?.deliveries || [];
 
-    const sorted = [...productLines].sort(comparePriority);
-    const rankOf = new Map(sorted.map((l, i) => [l.itemId, i + 1]));
-    const result = new Map();
+    const sorted = [...productLines].sort(comparePriority).map(l => ({ ...l, hasStock: available > 0 }));
     let left = available;
 
-    // 1. Manual edits are honoured first — recalculation never overwrites
-    //    them — but still can't exceed what's physically in the godown.
-    sorted.filter(l => overrides[l.itemId] !== undefined).forEach(l => {
-      const wanted = Math.min(roundQty(overrides[l.itemId]), l.remaining);
-      const qty = roundQty(Math.max(0, Math.min(wanted, left)));
-      left = roundQty(left - qty);
-      const capped = qty < wanted;
-      result.set(l.itemId, {
-        suggested: qty, manual: true, capped,
-        reason: capped
-          ? `Manually edited to ${formatQty(wanted)} — capped at ${formatQty(qty)} (only that much stock left)`
-          : 'Manually edited by user',
-      });
-    });
-
-    // 2. Oldest first, smaller batch first: fully cover every order that fits.
-    const skipped = [];
-    sorted.filter(l => !result.has(l.itemId)).forEach(l => {
-      if (left >= l.remaining) {
-        left = roundQty(left - l.remaining);
-        const rank = rankOf.get(l.itemId);
-        result.set(l.itemId, {
-          suggested: l.remaining, manual: false,
-          reason: rank === 1
-            ? `Oldest order (${fmtDate(l.orderDate)}) — given first priority`
-            : `Priority #${rank} (ordered ${fmtDate(l.orderDate)}) — stock available`,
-        });
-      } else {
-        skipped.push(l);
-      }
-    });
-
-    // 3. Whatever stock is left is split partially among the bigger orders.
-    skipped.forEach(l => {
-      const qty = roundQty(Math.min(left, l.remaining));
-      left = roundQty(left - qty);
-      let reason;
-      if (qty > 0) reason = `Partial — only ${formatQty(qty)} ${l.unit} left after higher-priority orders; ${formatQty(l.remaining - qty)} short`;
-      else if (available <= 0) reason = `No stock of this item at ${locationName}`;
-      else reason = 'Stock used up by older / smaller orders';
-      result.set(l.itemId, { suggested: qty, manual: false, reason });
+    const result = allocateProductLines({
+      sorted,
+      overrides,
+      getLeft: () => left,
+      consume: (_l, qty) => {
+        const taken = roundQty(Math.min(left, qty));
+        left = roundQty(left - taken);
+        return taken > 0 ? [{ godownId: locationId, godownName: locationName, qty: taken }] : [];
+      },
+      getNoStockReason: () => `No stock of this item at ${locationName}`,
     });
 
     const productAllocated = sorted.map(l => {
@@ -157,11 +309,13 @@ const computePlan = ({ lines, locationId, locationName, stockMap, inTransitMap =
       return {
         ...l,
         ...r,
+        availableStock: available,
         balance,
         status: statusOf(r.suggested, l.remaining),
         recvQty,
         recvDate,
         inTransitLifts,
+        otherGodowns,
       };
     });
     allocated.push(...productAllocated);
@@ -172,6 +326,8 @@ const computePlan = ({ lines, locationId, locationName, stockMap, inTransitMap =
       productName: sorted[0].productName,
       unit: sorted[0].unit,
       available,
+      godownStocks: available > 0 ? [{ godownId: locationId, godownName: locationName, available }] : [],
+      otherGodowns,
       inTransitQty: recvQty,
       inTransitDate: recvDate,
       inTransitLifts,
@@ -184,51 +340,119 @@ const computePlan = ({ lines, locationId, locationName, stockMap, inTransitMap =
     });
   });
 
-  const partyMap = new Map();
-  allocated.forEach(l => {
-    if (!partyMap.has(l.partyName)) partyMap.set(l.partyName, []);
-    partyMap.get(l.partyName).push(l);
+  return finalizePlan({ allocated, excluded, items });
+};
+
+const computeAllLocationsPlan = ({ lines, locations, stockMap, inTransitMap = new Map(), overrides, partyTypes }) => {
+  const planned = [];
+  const excluded = [];
+  lines.forEach(l => ((partyTypes[l.partyName] || 'planned') === 'planned' ? planned : excluded).push(l));
+
+  const byProduct = new Map();
+  planned.forEach(l => {
+    if (!byProduct.has(l.productId)) byProduct.set(l.productId, []);
+    byProduct.get(l.productId).push(l);
   });
-  const parties = [...partyMap.entries()].map(([partyName, pl]) => {
-    const pending = roundQty(pl.reduce((s, l) => s + l.remaining, 0));
-    const suggested = roundQty(pl.reduce((s, l) => s + l.suggested, 0));
-    const status = pl.every(l => l.status === 'full') ? 'full' : suggested > 0 ? 'partial' : 'none';
-    return {
-      partyName,
-      lines: [...pl].sort(comparePriority),
-      itemCount: new Set(pl.map(l => l.productId)).size,
-      orderCount: new Set(pl.map(l => l.orderNumber)).size,
-      pending, suggested, balance: roundQty(pending - suggested), status,
-      hasManual: pl.some(l => l.manual),
-      oldest: pl.reduce((m, l) => (!m || new Date(l.orderDate) < new Date(m) ? l.orderDate : m), null),
+
+  const allocated = [];
+  const items = [];
+
+  byProduct.forEach((productLines, productId) => {
+    const locStocks = getGodownsWithStock(productId, stockMap, locations);
+    const totalAvailable = roundQty(locStocks.reduce((s, g) => s + g.available, 0));
+    const leftByLoc = new Map(locStocks.map(g => [g.godownId, g.available]));
+
+    const inTransit = inTransitMap.get(String(productId)) || null;
+    const recvQty = inTransit?.totalQty || 0;
+    const recvDate = inTransit?.earliestDate || null;
+    const inTransitLifts = inTransit?.deliveries || [];
+
+    const eligibleGodownsForLine = (l) => (
+      l.godownId ? locStocks.filter(g => g.godownId === l.godownId) : locStocks
+    );
+    const initialAvailForLine = (l) =>
+      roundQty(eligibleGodownsForLine(l).reduce((s, g) => s + g.available, 0));
+
+    const sorted = [...productLines]
+      .sort(comparePriority)
+      .map(l => ({ ...l, hasStock: initialAvailForLine(l) > 0 }));
+
+    const getLeft = (l) =>
+      roundQty(eligibleGodownsForLine(l).reduce((s, g) => s + (leftByLoc.get(g.godownId) || 0), 0));
+
+    const consume = (l, qty) => {
+      const candidates = eligibleGodownsForLine(l)
+        .map(g => ({ ...g, left: leftByLoc.get(g.godownId) || 0 }))
+        .filter(g => g.left > 0)
+        .sort((a, b) => (b.left - a.left) || a.godownName.localeCompare(b.godownName));
+
+      // Prefer fulfilling from a single godown when one can cover the full qty.
+      const single = candidates.find(g => g.left >= qty);
+      if (single) {
+        leftByLoc.set(single.godownId, roundQty(single.left - qty));
+        return [{ godownId: single.godownId, godownName: single.godownName, qty }];
+      }
+
+      const allocations = [];
+      let need = qty;
+      for (const g of candidates) {
+        if (need <= 0) break;
+        const take = roundQty(Math.min(g.left, need));
+        if (take > 0) {
+          leftByLoc.set(g.godownId, roundQty(g.left - take));
+          allocations.push({ godownId: g.godownId, godownName: g.godownName, qty: take });
+          need = roundQty(need - take);
+        }
+      }
+      return allocations;
     };
-  }).sort((a, b) => new Date(a.oldest || 0) - new Date(b.oldest || 0));
 
-  const totalPending = roundQty(allocated.reduce((s, l) => s + l.remaining, 0));
-  const totalSuggested = roundQty(allocated.reduce((s, l) => s + l.suggested, 0));
-  const orderKeys = new Map();
-  allocated.forEach(l => {
-    const prev = orderKeys.get(l.orderNumber);
-    orderKeys.set(l.orderNumber, prev === undefined ? l.status === 'full' : prev && l.status === 'full');
+    const result = allocateProductLines({
+      sorted,
+      overrides,
+      getLeft,
+      consume,
+      getNoStockReason: (l) => (l.godownId ? 'No stock of this item at assigned godown' : 'No stock in any godown'),
+    });
+
+    const productAllocated = sorted.map(l => {
+      const r = result.get(l.itemId);
+      const balance = roundQty(l.remaining - r.suggested);
+      return {
+        ...l,
+        ...r,
+        availableStock: initialAvailForLine(l),
+        balance,
+        status: statusOf(r.suggested, l.remaining),
+        recvQty,
+        recvDate,
+        inTransitLifts,
+        otherGodowns: eligibleGodownsForLine(l),
+      };
+    });
+    allocated.push(...productAllocated);
+
+    const suggested = roundQty(productAllocated.reduce((s, l) => s + l.suggested, 0));
+    items.push({
+      productId,
+      productName: sorted[0].productName,
+      unit: sorted[0].unit,
+      available: totalAvailable,
+      godownStocks: locStocks,
+      otherGodowns: locStocks,
+      inTransitQty: recvQty,
+      inTransitDate: recvDate,
+      inTransitLifts,
+      suggested,
+      balanceStock: roundQty(totalAvailable - suggested),
+      parties: [...new Set(sorted.map(l => l.partyName))],
+      remainingOrders: productAllocated.filter(l => l.balance > 0).length,
+      remainingQty: roundQty(productAllocated.reduce((s, l) => s + l.balance, 0)),
+      lines: productAllocated,
+    });
   });
-  const fullyDispatchedOrders = [...orderKeys.values()].filter(Boolean).length;
 
-  return {
-    allocated, parties,
-    items: items.sort((a, b) => a.productName.localeCompare(b.productName)),
-    excluded,
-    totals: {
-      parties: parties.length,
-      pending: totalPending,
-      suggested: totalSuggested,
-      remaining: roundQty(totalPending - totalSuggested),
-      pct: totalPending > 0 ? Math.round((totalSuggested / totalPending) * 100) : 0,
-      orders: orderKeys.size,
-      fullyDispatchedOrders,
-      partialOrders: orderKeys.size - fullyDispatchedOrders,
-      manualEdits: allocated.filter(l => l.manual).length,
-    },
-  };
+  return finalizePlan({ allocated, excluded, items });
 };
 
 /* ─── CSV export ─────────────────────────────────────────── */
@@ -244,20 +468,38 @@ const downloadCsv = (rows, filename) => {
   URL.revokeObjectURL(url);
 };
 
-const planToCsvRows = (plan, locationName) => {
+const planToCsvRows = (plan, locationName, includeGodown = false) => {
   const rows = [
     [`Location: ${locationName}`],
-    ['Party', 'Item', 'Order No.', 'Unit', 'Pending Qty', 'Recv Qty (In Transit)', 'Recv Date', 'Dispatch Qty', 'Balance Qty', 'Manually Edited'],
+    includeGodown
+      ? ['Party', 'Item', 'Order No.', 'Unit', 'Godown(s)', 'Pending Qty', 'Recv Qty (In Transit)', 'Recv Date', 'Dispatch Qty', 'Balance Qty', 'Manually Edited']
+      : ['Party', 'Item', 'Order No.', 'Unit', 'Pending Qty', 'Recv Qty (In Transit)', 'Recv Date', 'Dispatch Qty', 'Balance Qty', 'Manually Edited'],
   ];
   plan.parties.forEach(p => {
     const dispatchLines = p.lines.filter(l => l.suggested > 0 || l.remaining > 0);
     if (dispatchLines.length === 0) return;
-    dispatchLines.forEach(l => rows.push([
-      p.partyName, l.productName, l.orderNumber, l.unit, l.remaining,
-      l.recvQty > 0 ? l.recvQty : '', l.recvDate ? fmtDate(l.recvDate) : '',
-      l.suggested, l.balance, l.manual ? 'Yes' : '',
-    ]));
-    rows.push(['', `Total — ${p.partyName}`, '', '', '', '', '', roundQty(p.lines.filter(l => l.suggested > 0).reduce((s, l) => s + l.suggested, 0)), '', '']);
+    dispatchLines.forEach(l => {
+      const godownsText = (l.godownAllocations || []).map(g => `${g.godownName} (${formatQty(g.qty)})`).join(', ');
+      rows.push(
+        includeGodown
+          ? [
+              p.partyName, l.productName, l.orderNumber, l.unit, godownsText, l.remaining,
+              l.recvQty > 0 ? l.recvQty : '', l.recvDate ? fmtDate(l.recvDate) : '',
+              l.suggested, l.balance, l.manual ? 'Yes' : '',
+            ]
+          : [
+              p.partyName, l.productName, l.orderNumber, l.unit, l.remaining,
+              l.recvQty > 0 ? l.recvQty : '', l.recvDate ? fmtDate(l.recvDate) : '',
+              l.suggested, l.balance, l.manual ? 'Yes' : '',
+            ]
+      );
+    });
+    const partyTotal = roundQty(p.lines.filter(l => l.suggested > 0).reduce((s, l) => s + l.suggested, 0));
+    rows.push(
+      includeGodown
+        ? ['', `Total — ${p.partyName}`, '', '', '', '', '', '', partyTotal, '', '']
+        : ['', `Total — ${p.partyName}`, '', '', '', '', '', partyTotal, '', '']
+    );
   });
   rows.push([]);
   rows.push(['Item-wise Summary']);
@@ -277,7 +519,7 @@ const planToCsvRows = (plan, locationName) => {
 // Column templates — rows stack as cards below md and line up as a table above it.
 const PARTY_COLS = 'md:grid-cols-[minmax(0,2.2fr)_repeat(3,minmax(0,1fr))_minmax(0,1.1fr)_140px_20px]';
 const ITEM_COLS = 'md:grid-cols-[minmax(0,2fr)_repeat(4,minmax(0,1fr))_minmax(0,1.1fr)_20px]';
-const LINE_COLS = 'md:grid-cols-[minmax(0,1.5fr)_minmax(0,0.9fr)_minmax(0,0.8fr)_minmax(0,0.85fr)_minmax(0,0.95fr)_minmax(0,0.85fr)_minmax(0,0.8fr)_minmax(0,1.1fr)]';
+const LINE_COLS = 'md:grid-cols-[minmax(0,1.4fr)_minmax(0,0.85fr)_minmax(0,0.9fr)_minmax(0,0.75fr)_minmax(0,0.8fr)_minmax(0,0.9fr)_minmax(0,0.85fr)_minmax(0,0.75fr)_minmax(0,1fr)]';
 
 const StatCard = ({ icon: Icon, label, value, sub, tone }) => {
   const tones = {
@@ -346,12 +588,13 @@ const SmartDispatchPlanning = ({ godowns }) => {
   const [refreshing, setRefreshing] = useState(false);
   const [lastUpdated, setLastUpdated] = useState(null);
 
-  const [activeLocation, setActiveLocation] = useState(null);
+  const [activeLocation, setActiveLocation] = useState(ALL_LOCATIONS);
   const [viewMode, setViewMode] = useState('party'); // 'party' | 'item'
   const [search, setSearch] = useState('');
   const [itemFilter, setItemFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [expanded, setExpanded] = useState(new Set());
+  const [noStockExpanded, setNoStockExpanded] = useState(true);
   const [showSlipModal, setShowSlipModal] = useState(false);
 
   const [overrides, setOverrides] = useState(() => readStore(OVERRIDES_KEY));
@@ -499,45 +742,88 @@ const SmartDispatchPlanning = ({ godowns }) => {
     [rawItems],
   );
 
-  const locationOrderCounts = useMemo(() => {
-    const counts = {};
-    locations.forEach(loc => {
-      counts[loc.godown_id] = new Set(pendingLines.filter(l => lineAtLocation(l, loc.godown_id)).map(l => l.orderNumber)).size;
-    });
-    return counts;
-  }, [pendingLines, locations]);
-
   useEffect(() => {
-    if (locations.length > 0 && !locations.some(l => l.godown_id === activeLocation)) {
-      setActiveLocation(locations[0].godown_id);
+    if (locations.length > 0 && activeLocation !== ALL_LOCATIONS && !locations.some(l => l.godown_id === activeLocation)) {
+      setActiveLocation(ALL_LOCATIONS);
     }
   }, [locations, activeLocation]);
 
   useEffect(() => { setExpanded(new Set()); setItemFilter(''); }, [activeLocation, viewMode]);
 
-  const activeLocationName = locations.find(l => l.godown_id === activeLocation)?.name || '';
+  const isAllMode = activeLocation === ALL_LOCATIONS;
+  const activeLocationName = isAllMode
+    ? 'All Available'
+    : (locations.find(l => l.godown_id === activeLocation)?.name || '');
 
-  const plan = useMemo(() => computePlan({
-    lines: pendingLines, locationId: activeLocation, locationName: activeLocationName,
-    stockMap, inTransitMap, overrides, partyTypes,
-  }), [pendingLines, activeLocation, activeLocationName, stockMap, inTransitMap, overrides, partyTypes]);
+  const plansByLocation = useMemo(() => {
+    const map = new Map();
+    locations.forEach(loc => {
+      map.set(loc.godown_id, computePlan({
+        lines: pendingLines,
+        locationId: loc.godown_id,
+        locationName: loc.name,
+        stockMap,
+        inTransitMap,
+        overrides,
+        partyTypes,
+        locations,
+      }));
+    });
+    return map;
+  }, [pendingLines, locations, stockMap, inTransitMap, overrides, partyTypes]);
+
+  const allPlan = useMemo(() => computeAllLocationsPlan({
+    lines: pendingLines,
+    locations,
+    stockMap,
+    inTransitMap,
+    overrides,
+    partyTypes,
+  }), [pendingLines, locations, stockMap, inTransitMap, overrides, partyTypes]);
+
+  const plan = isAllMode ? allPlan : (plansByLocation.get(activeLocation) || allPlan);
+
+  const { godownsWithStock, godownsWithoutStock } = useMemo(() => {
+    const withStock = [];
+    const withoutStock = [];
+    locations.forEach(loc => {
+      const locPlan = plansByLocation.get(loc.godown_id);
+      if ((locPlan?.inStockItems?.length || 0) > 0) withStock.push(loc);
+      else withoutStock.push(loc);
+    });
+    return { godownsWithStock: withStock, godownsWithoutStock: withoutStock };
+  }, [locations, plansByLocation]);
 
   /* ── filters ── */
   const term = search.trim().toLowerCase();
   const lineMatches = (l) =>
     (!itemFilter || String(l.productId) === itemFilter) && (!statusFilter || l.status === statusFilter);
 
-  const visibleParties = useMemo(() => plan.parties
-    .filter(p => !term || p.partyName.toLowerCase().includes(term))
-    .filter(p => (!itemFilter && !statusFilter) || p.lines.some(lineMatches)),
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  [plan, term, itemFilter, statusFilter]);
+  const filterParties = (partyList) => partyList
+    .filter(p => !term || p.partyName.toLowerCase().includes(term) || p.lines.some(l => l.productName.toLowerCase().includes(term)))
+    .filter(p => (!itemFilter && !statusFilter) || p.lines.some(lineMatches));
 
-  const visibleItems = useMemo(() => plan.items
+  const filterItems = (itemList) => itemList
     .filter(i => !itemFilter || String(i.productId) === itemFilter)
     .filter(i => !term || i.productName.toLowerCase().includes(term) || i.parties.some(p => p.toLowerCase().includes(term)))
-    .filter(i => !statusFilter || i.lines.some(l => l.status === statusFilter)),
-  [plan, term, itemFilter, statusFilter]);
+    .filter(i => !statusFilter || i.lines.some(l => l.status === statusFilter));
+
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const visibleParties = useMemo(() => filterParties(plan.inStockParties), [plan, term, itemFilter, statusFilter]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const visibleNoStockParties = useMemo(
+    () => (!statusFilter || statusFilter === 'none') ? filterParties(plan.noStockParties) : [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [plan, term, itemFilter, statusFilter],
+  );
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const visibleItems = useMemo(() => filterItems(plan.inStockItems), [plan, term, itemFilter, statusFilter]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const visibleNoStockItems = useMemo(
+    () => (!statusFilter || statusFilter === 'none') ? filterItems(plan.noStockItems) : [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [plan, term, itemFilter, statusFilter],
+  );
 
   const excludedByType = useMemo(() => {
     const groups = { self_pickup: new Map(), hold: new Map() };
@@ -571,10 +857,12 @@ const SmartDispatchPlanning = ({ godowns }) => {
   const resetLine = (itemId) => setOverrides(prev => { const { [itemId]: _, ...rest } = prev; return rest; });
 
   const resetLocation = async () => {
-    const ids = new Set(pendingLines.filter(l => lineAtLocation(l, activeLocation)).map(l => l.itemId));
+    const targetLines = isAllMode ? pendingLines : pendingLines.filter(l => lineAtLocation(l, activeLocation));
+    const ids = new Set(targetLines.map(l => l.itemId));
     const count = Object.keys(overrides).filter(id => ids.has(Number(id)) || ids.has(id)).length;
     if (count === 0) { toast('No manual edits to reset.'); return; }
-    if (!(await confirm(`Discard ${count} manual edit${count !== 1 ? 's' : ''} at ${activeLocationName} and restore the suggested plan?`))) return;
+    const scopeLabel = isAllMode ? 'across all godowns' : `at ${activeLocationName}`;
+    if (!(await confirm(`Discard ${count} manual edit${count !== 1 ? 's' : ''} ${scopeLabel} and restore the suggested plan?`))) return;
     setOverrides(prev => Object.fromEntries(Object.entries(prev).filter(([id]) => !ids.has(Number(id)) && !ids.has(id))));
     toast.success('Reset to suggested plan.');
   };
@@ -590,26 +878,70 @@ const SmartDispatchPlanning = ({ godowns }) => {
 
   /* ── export ── */
   const stamp = () => new Date().toISOString().slice(0, 10);
+  const allModeSlips = useMemo(() => {
+    if (!isAllMode) return null;
+    const today = new Date().toISOString().slice(0, 10);
+    const byPartyGodown = new Map();
+    (plan.inStockParties || []).forEach(p => {
+      p.lines.forEach(l => {
+        if (Number(l.suggested) <= 0) return;
+        const allocs = l.godownAllocations?.length
+          ? l.godownAllocations
+          : [{ godownName: 'Godown', qty: Number(l.suggested) }];
+        allocs.forEach(a => {
+          if (a.qty <= 0) return;
+          const key = `${p.partyName}__${a.godownName}`;
+          if (!byPartyGodown.has(key)) {
+            byPartyGodown.set(key, {
+              partyName: p.partyName,
+              locationName: a.godownName,
+              dispatchDate: today,
+              items: [],
+            });
+          }
+          byPartyGodown.get(key).items.push({
+            productName: l.productName || '—',
+            quantity: a.qty,
+            unit: l.unit || 'BAG',
+            orderNumber: l.orderNumber || '—',
+          });
+        });
+      });
+    });
+    return [...byPartyGodown.values()].map((s, idx) => ({
+      ...s,
+      slipId: `SLIP-${idx + 1}`,
+      totalItems: s.items.length,
+      totalQty: roundQty(s.items.reduce((sum, it) => sum + Number(it.quantity || 0), 0)),
+    }));
+  }, [isAllMode, plan]);
+
   const handlePrintSlips = () => {
     if (!plan || plan.totals?.suggested <= 0) {
-      toast.error(`Nothing to dispatch at "${activeLocationName}" (Stock is 0). Please select a godown tab that has stock.`);
+      toast.error(isAllMode
+        ? 'Nothing to dispatch across any godown (Stock is 0).'
+        : `Nothing to dispatch at "${activeLocationName}" (Stock is 0). Please select a godown tab that has stock.`);
       return;
     }
     setShowSlipModal(true);
   };
   const exportLocation = () => {
     if (plan.totals.suggested <= 0) { toast.error('Nothing to dispatch at this location.'); return; }
+    if (isAllMode) {
+      downloadCsv(planToCsvRows(plan, 'All Available Godowns', true), `dispatch_plan_all_available_${stamp()}.csv`);
+      return;
+    }
     const safe = activeLocationName.replace(/[^\w-]+/g, '_');
-    downloadCsv(planToCsvRows(plan, activeLocationName), `dispatch_plan_${safe}_${stamp()}.csv`);
+    downloadCsv(planToCsvRows(plan, activeLocationName, false), `dispatch_plan_${safe}_${stamp()}.csv`);
   };
   const exportAll = () => {
     const rows = [];
     let grand = 0;
     locations.forEach(loc => {
-      const p = computePlan({ lines: pendingLines, locationId: loc.godown_id, locationName: loc.name, stockMap, inTransitMap, overrides, partyTypes });
-      if (p.totals.suggested <= 0) return;
+      const p = plansByLocation.get(loc.godown_id);
+      if (!p || p.totals.suggested <= 0) return;
       grand += p.totals.suggested;
-      rows.push(...planToCsvRows(p, loc.name));
+      rows.push(...planToCsvRows(p, loc.name, false));
     });
     if (rows.length === 0) { toast.error('Nothing to dispatch at any location.'); return; }
     rows.push(['All Locations — Grand Total Dispatch', '', '', '', '', roundQty(grand)]);
@@ -624,6 +956,7 @@ const SmartDispatchPlanning = ({ godowns }) => {
         {[
           { text: showParty ? 'Party' : 'Item' },
           { text: 'Order' },
+          { text: 'In Stock', right: true },
           { text: 'Pending', right: true },
           { text: 'Recv Qty', right: true },
           { text: 'Recv Date', center: true },
@@ -642,6 +975,18 @@ const SmartDispatchPlanning = ({ godowns }) => {
             <div className={`grid grid-cols-2 gap-x-3 gap-y-2 ${LINE_COLS} md:items-center`}>
               <div className="min-w-0 col-span-2 md:col-span-1">
                 <div className="text-xs font-semibold text-slate-800 break-words">{showParty ? l.partyName : l.productName}</div>
+                {isAllMode && l.godownAllocations?.length > 0 && (
+                  <div className="flex flex-wrap gap-1 mt-1">
+                    {l.godownAllocations.map(g => (
+                      <span
+                        key={g.godownId}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200"
+                      >
+                        <Warehouse size={9} /> {g.godownName}: {formatQty(g.qty)} {l.unit}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 {l.manual && (
                   <span className="inline-flex items-center gap-1 mt-0.5 text-[9px] font-semibold uppercase tracking-wide text-violet-600">
                     <PencilLine size={9} /> Manually Edited
@@ -653,7 +998,19 @@ const SmartDispatchPlanning = ({ godowns }) => {
                 <span className="block text-[10px] text-slate-400">{fmtDate(l.orderDate)}</span>
               </div>
               <div className="md:hidden flex items-start justify-end"><StatusPill status={l.status} /></div>
-              <div className="col-span-2 grid grid-cols-2 sm:grid-cols-5 gap-2 md:contents">
+              <div className="col-span-2 grid grid-cols-2 sm:grid-cols-6 gap-2 md:contents">
+                <div className="min-w-0 md:text-right">
+                  <div className="text-[10px] text-slate-400 uppercase tracking-wide md:hidden">In Stock</div>
+                  <div className={`text-sm font-semibold tabular-nums ${l.availableStock > 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
+                    {formatQty(l.availableStock)} {l.unit}
+                  </div>
+                  {isAllMode && l.otherGodowns?.length > 0 && (
+                    <div className="text-[10px] text-slate-400 leading-tight truncate"
+                      title={l.otherGodowns.map(g => `${g.godownName}: ${formatQty(g.available)} ${l.unit}`).join(', ')}>
+                      {l.otherGodowns.map(g => `${g.godownName}: ${formatQty(g.available)}`).join(', ')}
+                    </div>
+                  )}
+                </div>
                 <Metric label="Pending" value={`${formatQty(l.remaining)} ${l.unit}`} />
                 <div className="min-w-0 md:text-right">
                   <div className="text-[10px] text-slate-400 uppercase tracking-wide md:hidden">Recv Qty</div>
@@ -744,27 +1101,100 @@ const SmartDispatchPlanning = ({ godowns }) => {
   const selfPickupCount = excludedByType.self_pickup.size;
   const holdCount = excludedByType.hold.size;
   const list = viewMode === 'party' ? visibleParties : visibleItems;
+  const noStockList = viewMode === 'party' ? visibleNoStockParties : visibleNoStockItems;
+  const hasNoStockVisible = noStockList.length > 0;
+
+  const renderOtherGodownBadges = (otherGodowns, recvQty, recvDate, unit) => (
+    <div className="flex flex-wrap items-center gap-1.5 mt-1">
+      {otherGodowns?.length > 0 ? (
+        <>
+          <span className="text-[10px] text-slate-400">Stock at:</span>
+          {otherGodowns.map(g => (
+            <button
+              key={g.godownId}
+              type="button"
+              onClick={() => setActiveLocation(g.godownId)}
+              title={`Switch to ${g.godownName}`}
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition-colors cursor-pointer"
+            >
+              <Warehouse size={9} /> {g.godownName}: {formatQty(g.available)} {unit}
+            </button>
+          ))}
+        </>
+      ) : (
+        <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-red-50 text-red-600 border border-red-100">
+          No stock in any godown
+        </span>
+      )}
+      {recvQty > 0 && (
+        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-50 text-sky-700 border border-sky-200">
+          <Truck size={9} /> +{formatQty(recvQty)} {unit} incoming{recvDate ? ` (${fmtDate(recvDate)})` : ''}
+        </span>
+      )}
+    </div>
+  );
+
+  const renderGodownTab = (loc, hasStock) => {
+    const isActive = loc.godown_id === activeLocation;
+    const locPlan = plansByLocation.get(loc.godown_id);
+    const inStockCount = locPlan?.inStockItems?.length || 0;
+    const availStock = locPlan?.totals?.availableStock || 0;
+    const dispatchQty = locPlan?.totals?.suggested || 0;
+    return (
+      <button
+        key={loc.godown_id}
+        type="button"
+        onClick={() => setActiveLocation(loc.godown_id)}
+        className={`flex items-center gap-2.5 px-3 sm:px-4 py-2 rounded-lg border text-left transition-colors ${
+          isActive
+            ? 'bg-blue-50 border-blue-300 ring-1 ring-blue-200'
+            : hasStock
+              ? 'border-slate-200 hover:bg-slate-50'
+              : 'border-slate-200/80 bg-slate-50/60 hover:bg-slate-100/70 opacity-75 hover:opacity-100'
+        }`}
+      >
+        <Warehouse size={18} className={`shrink-0 ${isActive ? 'text-blue-600' : hasStock ? 'text-emerald-600' : 'text-slate-400'}`} />
+        <div className="min-w-0">
+          <div className={`text-sm font-semibold leading-tight truncate ${isActive ? 'text-blue-700' : hasStock ? 'text-slate-700' : 'text-slate-500'}`}>
+            {loc.name}
+          </div>
+          <div className={`text-[10px] leading-tight font-medium ${hasStock ? 'text-emerald-600' : 'text-slate-400'}`}>
+            {hasStock ? `Stock: ${formatQty(availStock)} • ${inStockCount} item${inStockCount !== 1 ? 's' : ''} (${formatQty(dispatchQty)} dispatch)` : 'No stock'}
+          </div>
+        </div>
+      </button>
+    );
+  };
 
   return (
     <div className="flex flex-col gap-3 flex-1 min-h-0 overflow-hidden">
       {/* ── location + view toggles ── */}
       <div className="bg-white rounded-xl border border-slate-200 p-2 sm:p-3 flex flex-col lg:flex-row lg:items-center gap-3 shrink-0">
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 flex-1">
-          {locations.map(loc => {
-            const isActive = loc.godown_id === activeLocation;
-            return (
-              <button key={loc.godown_id} type="button" onClick={() => setActiveLocation(loc.godown_id)}
-                className={`flex items-center gap-2.5 px-3 sm:px-4 py-2 rounded-lg border text-left transition-colors ${
-                  isActive ? 'bg-blue-50 border-blue-300 ring-1 ring-blue-200' : 'border-slate-200 hover:bg-slate-50'
-                }`}>
-                <Warehouse size={18} className={`shrink-0 ${isActive ? 'text-blue-600' : 'text-slate-400'}`} />
-                <div className="min-w-0">
-                  <div className={`text-sm font-semibold leading-tight truncate ${isActive ? 'text-blue-700' : 'text-slate-700'}`}>{loc.name}</div>
-                  <div className="text-[10px] text-slate-400 leading-tight">{locationOrderCounts[loc.godown_id] || 0} orders</div>
-                </div>
-              </button>
-            );
-          })}
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2 flex-1">
+          <button
+            type="button"
+            onClick={() => setActiveLocation(ALL_LOCATIONS)}
+            className={`flex items-center gap-2.5 px-3 sm:px-4 py-2 rounded-lg border text-left transition-colors ${
+              isAllMode ? 'bg-blue-50 border-blue-300 ring-1 ring-blue-200' : 'border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            <Layers size={18} className={`shrink-0 ${isAllMode ? 'text-blue-600' : 'text-emerald-600'}`} />
+            <div className="min-w-0">
+              <div className={`text-sm font-semibold leading-tight truncate ${isAllMode ? 'text-blue-700' : 'text-slate-700'}`}>
+                All Available
+              </div>
+              <div className={`text-[10px] leading-tight font-medium ${allPlan.inStockItems.length > 0 ? 'text-emerald-600' : 'text-slate-400'}`}>
+                {allPlan.inStockItems.length > 0
+                  ? `Stock: ${formatQty(allPlan.totals.availableStock)} • ${allPlan.inStockItems.length} item${allPlan.inStockItems.length !== 1 ? 's' : ''} (${formatQty(allPlan.totals.suggested)} dispatch)`
+                  : 'No stock'}
+              </div>
+            </div>
+          </button>
+          {godownsWithStock.map(loc => renderGodownTab(loc, true))}
+          {godownsWithStock.length > 0 && godownsWithoutStock.length > 0 && (
+            <span className="hidden sm:block w-px h-8 bg-slate-200 mx-0.5" aria-hidden="true" />
+          )}
+          {godownsWithoutStock.map(loc => renderGodownTab(loc, false))}
         </div>
         <div className="grid grid-cols-2 bg-slate-100 rounded-lg p-1 shrink-0">
           {[{ id: 'party', label: 'Party-wise', icon: Users }, { id: 'item', label: 'Item-wise', icon: Boxes }].map(v => (
@@ -779,9 +1209,28 @@ const SmartDispatchPlanning = ({ godowns }) => {
       </div>
 
       {/* ── summary ── */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 shrink-0">
-        <StatCard icon={Users} label="Total Parties" value={totals.parties} sub="in this location" tone="blue" />
-        <StatCard icon={Package} label="Total Pending Qty" value={formatQty(totals.pending)} sub="across all parties" tone="emerald" />
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 shrink-0">
+        <StatCard
+          icon={Users}
+          label="Parties With Stock"
+          value={totals.inStockParties}
+          sub={totals.noStockCount > 0 ? `${totals.parties} total • ${totals.noStockCount} no-stock lines` : (isAllMode ? 'across available godowns' : `in ${activeLocationName}`)}
+          tone="blue"
+        />
+        <StatCard
+          icon={Boxes}
+          label="Available Stock"
+          value={formatQty(totals.availableStock)}
+          sub={`${plan.inStockItems.length} item${plan.inStockItems.length !== 1 ? 's' : ''} • ${formatQty(totals.stockRemaining)} left after`}
+          tone="emerald"
+        />
+        <StatCard
+          icon={Package}
+          label="Total Pending Qty"
+          value={formatQty(totals.pending)}
+          sub={totals.noStockQty > 0 ? `${formatQty(totals.inStockPending)} in-stock • ${formatQty(totals.noStockQty)} no-stock` : 'across all parties'}
+          tone="emerald"
+        />
         <StatCard icon={Truck} label="Suggested Dispatch" value={formatQty(totals.suggested)} sub={`${totals.pct}% of pending`} tone="indigo" />
         <StatCard icon={CheckCircle2} label="Remaining After Dispatch" value={formatQty(totals.remaining)} sub={`${totals.pending > 0 ? 100 - totals.pct : 0}% still pending`} tone="amber" />
       </div>
@@ -792,7 +1241,7 @@ const SmartDispatchPlanning = ({ godowns }) => {
           <div className="relative col-span-2 md:w-64">
             <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 z-10" size={15} />
             <Input value={search} onChange={e => setSearch(e.target.value)}
-              placeholder={viewMode === 'party' ? 'Search party...' : 'Search item or party...'} className="pl-8 h-9 text-xs w-full" />
+              placeholder={viewMode === 'party' ? 'Search party or item...' : 'Search item or party...'} className="pl-8 h-9 text-xs w-full" />
           </div>
           <select value={itemFilter} onChange={e => setItemFilter(e.target.value)}
             className="h-9 px-2.5 text-xs rounded-md border border-slate-200 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary/30 min-w-0">
@@ -837,19 +1286,27 @@ const SmartDispatchPlanning = ({ godowns }) => {
       </div>
       {lastUpdated && (
         <p className="-mt-1 text-[11px] text-slate-400 flex items-center gap-1.5 shrink-0">
-          <Calendar size={11} /> Updated {format(lastUpdated, 'dd MMM yyyy, hh:mm a')} · Oldest orders first, then smaller batches; leftover stock is split partially. Never exceeds godown stock.
+          <Calendar size={11} /> Updated {format(lastUpdated, 'dd MMM yyyy, hh:mm a')} · Showing items with available stock first; out-of-stock items are grouped separately below.
         </p>
       )}
 
-      {/* ── scrollable main content area (party list, excluded, what remains) ── */}
+      {/* ── scrollable main content area (in-stock list, no-stock section, excluded, what remains) ── */}
       <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar flex flex-col gap-3 pr-0.5">
-        {/* ── party-wise / item-wise list ── */}
+        {/* ── party-wise / item-wise in-stock list ── */}
         <div className="bg-white rounded-xl border border-slate-200">
         {list.length === 0 ? (
-          <div className="p-12 text-center">
-            <ClipboardList size={30} className="text-slate-300 mx-auto mb-3" />
-            <p className="text-sm font-medium text-slate-500">No pending orders to plan at {activeLocationName}</p>
-            <p className="text-xs text-slate-400 mt-1">Try another location or clear the filters.</p>
+          <div className="p-8 text-center">
+            <ClipboardList size={28} className="text-slate-300 mx-auto mb-2.5" />
+            <p className="text-sm font-medium text-slate-600">
+              {hasNoStockVisible
+                ? `No items with available stock ${isAllMode ? 'across any godown' : `at ${activeLocationName}`}`
+                : `No pending orders with available stock ${isAllMode ? '' : `at ${activeLocationName}`}`}
+            </p>
+            <p className="text-xs text-slate-400 mt-1">
+              {hasNoStockVisible
+                ? 'Out-of-stock items are listed in the No Stock section below.'
+                : 'Try another location or clear the filters.'}
+            </p>
           </div>
         ) : viewMode === 'party' ? (
           <>
@@ -868,9 +1325,14 @@ const SmartDispatchPlanning = ({ godowns }) => {
                       <div className="flex items-center gap-2.5 min-w-0">
                         <PartyAvatar name={p.partyName} />
                         <div className="min-w-0 flex-1">
-                          <div className="text-sm font-semibold text-slate-800 break-words flex items-center gap-1.5">
-                            {p.partyName}
+                          <div className="text-sm font-semibold text-slate-800 break-words flex items-center gap-1.5 flex-wrap">
+                            <span>{p.partyName}</span>
                             {p.hasManual && <PencilLine size={11} className="text-violet-500 shrink-0" />}
+                            {p.noStockCount > 0 && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-700 border border-amber-200">
+                                +{p.noStockCount} no stock
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px] text-slate-400">
                             {p.itemCount} item{p.itemCount !== 1 ? 's' : ''} • {p.orderCount} order{p.orderCount !== 1 ? 's' : ''}
@@ -923,7 +1385,17 @@ const SmartDispatchPlanning = ({ godowns }) => {
                               </span>
                             )}
                           </div>
-                          <div className="text-[11px] text-slate-400">{i.unit || '—'}</div>
+                          <div className="text-[11px] text-slate-400 flex items-center gap-1.5 flex-wrap mt-0.5">
+                            <span>{i.unit || '—'}</span>
+                            {isAllMode && i.godownStocks?.length > 0 && i.godownStocks.map(g => (
+                              <span
+                                key={g.godownId}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-600 border border-slate-200"
+                              >
+                                {g.godownName}: {formatQty(g.available)}
+                              </span>
+                            ))}
+                          </div>
                         </div>
                         <span className="md:hidden"><ViewPlanChevron open={isOpen} /></span>
                       </div>
@@ -950,6 +1422,104 @@ const SmartDispatchPlanning = ({ godowns }) => {
         )}
       </div>
 
+      {/* ── No Stock section (displayed separately) ── */}
+      {hasNoStockVisible && (
+        <div className="bg-white rounded-xl border border-rose-200/80">
+          <div
+            onClick={() => setNoStockExpanded(prev => !prev)}
+            className="cursor-pointer px-4 py-3 border-b border-rose-100 bg-rose-50/40 rounded-t-xl flex items-center justify-between gap-2"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="p-1.5 rounded-lg bg-rose-100 text-rose-600 shrink-0"><PackageX size={16} /></span>
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-slate-800 flex items-center gap-2 flex-wrap">
+                  <span>{isAllMode ? 'No Stock in Any Godown' : `No Stock at ${activeLocationName}`}</span>
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-100 text-rose-700">
+                    {viewMode === 'party'
+                      ? `${visibleNoStockParties.length} part${visibleNoStockParties.length !== 1 ? 'ies' : 'y'}`
+                      : `${visibleNoStockItems.length} item${visibleNoStockItems.length !== 1 ? 's' : ''}`}
+                    {' · '}
+                    {formatQty(roundQty(
+                      viewMode === 'party'
+                        ? visibleNoStockParties.reduce((s, p) => s + p.lines.filter(lineMatches).reduce((ls, l) => ls + l.remaining, 0), 0)
+                        : visibleNoStockItems.reduce((s, i) => s + i.remainingQty, 0)
+                    ))} pending
+                  </span>
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  {isAllMode
+                    ? 'These items currently have zero stock across all Own godowns.'
+                    : `Zero stock at ${activeLocationName}. Click an available godown badge to switch directly.`}
+                </p>
+              </div>
+            </div>
+            <ViewPlanChevron open={noStockExpanded} />
+          </div>
+
+          {noStockExpanded && (
+            <div className="divide-y divide-slate-100">
+              {viewMode === 'party' ? (
+                visibleNoStockParties.map(p => {
+                  const matchingLines = p.lines.filter(lineMatches);
+                  return (
+                    <div key={`ns-p:${p.partyName}`} className="px-4 py-3 flex flex-col gap-2">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <PartyAvatar name={p.partyName} />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-800 break-words">{p.partyName}</div>
+                            <div className="text-[11px] text-slate-400">
+                              {matchingLines.length} no-stock item{matchingLines.length !== 1 ? 's' : ''} • Pending {formatQty(roundQty(matchingLines.reduce((s, l) => s + l.remaining, 0)))}
+                            </div>
+                          </div>
+                        </div>
+                        <DispatchTypeSelect value="planned" onChange={t => setPartyType(p.partyName, t)} className="w-full sm:w-40" />
+                      </div>
+                      <div className="pl-0 sm:pl-10 space-y-2">
+                        {matchingLines.map(l => (
+                          <div key={l.itemId} className="rounded-lg border border-slate-200/80 bg-slate-50/50 px-3 py-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <div className="font-semibold text-slate-700">{l.productName}</div>
+                              <div className="flex items-center gap-2 text-[11px]">
+                                <span className="text-slate-400">{l.orderNumber} · {fmtDate(l.orderDate)}</span>
+                                <span className="font-bold text-rose-600 tabular-nums">{formatQty(l.remaining)} {l.unit}</span>
+                              </div>
+                            </div>
+                            {renderOtherGodownBadges(l.otherGodowns, l.recvQty, l.recvDate, l.unit)}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })
+              ) : (
+                visibleNoStockItems.map(i => (
+                  <div key={`ns-i:${i.productId}`} className="px-4 py-3 flex flex-col gap-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="w-7 h-7 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center shrink-0"><PackageX size={14} /></span>
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-slate-800 break-words">{i.productName}</div>
+                          <div className="text-[11px] text-slate-400">
+                            {i.lines.length} order{i.lines.length !== 1 ? 's' : ''} · {i.parties.join(', ')}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="text-xs font-bold text-rose-600 tabular-nums">
+                        {formatQty(i.remainingQty)} {i.unit} pending
+                      </div>
+                    </div>
+                    <div className="pl-0 sm:pl-9">
+                      {renderOtherGodownBadges(i.otherGodowns, i.inTransitQty, i.inTransitDate, i.unit)}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* ── self pickup / hold ── */}
       {(selfPickupCount > 0 || holdCount > 0) && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -962,7 +1532,7 @@ const SmartDispatchPlanning = ({ godowns }) => {
                 <span className={`p-1.5 rounded-lg ${section.tone}`}><section.icon size={15} /></span>
                 <div>
                   <h3 className="text-sm font-semibold text-slate-800">{section.title}</h3>
-                  <p className="text-[11px] text-slate-400">Not included in the automatic plan at {activeLocationName}</p>
+                  <p className="text-[11px] text-slate-400">Not included in the automatic plan {isAllMode ? 'across godowns' : `at ${activeLocationName}`}</p>
                 </div>
               </div>
               <div className="divide-y divide-slate-100">
@@ -995,15 +1565,18 @@ const SmartDispatchPlanning = ({ godowns }) => {
             <Boxes size={16} className="text-slate-500" />
             <h3 className="text-sm font-semibold text-slate-800">Stock Remaining After Dispatch</h3>
           </div>
-          {plan.items.length === 0 ? (
-            <p className="text-xs text-slate-400">No items planned.</p>
+          {plan.inStockItems.length === 0 ? (
+            <p className="text-xs text-slate-400">No items with available stock {isAllMode ? 'across any godown' : `at ${activeLocationName}`}.</p>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2">
-              {plan.items.map(i => (
+              {plan.inStockItems.map(i => (
                 <div key={i.productId} className="rounded-lg border border-slate-200 p-2.5">
                   <div className="text-[11px] text-slate-500 leading-tight break-words">{i.productName}</div>
                   <div className="text-sm font-bold text-slate-800 tabular-nums mt-1">
                     {formatQty(i.balanceStock)} <span className="text-[10px] font-normal text-slate-400">{i.unit}</span>
+                  </div>
+                  <div className="text-[10px] text-slate-400 mt-0.5 tabular-nums">
+                    Stock: {formatQty(i.available)} • Dispatch: {formatQty(i.suggested)}
                   </div>
                 </div>
               ))}
@@ -1037,7 +1610,8 @@ const SmartDispatchPlanning = ({ godowns }) => {
       <DispatchSlipModal
         isOpen={showSlipModal}
         onClose={() => setShowSlipModal(false)}
-        parties={plan?.parties || []}
+        slips={isAllMode ? allModeSlips : null}
+        parties={isAllMode ? null : (plan?.inStockParties || [])}
         locationName={activeLocationName}
         dispatchDate={new Date().toISOString().slice(0, 10)}
       />

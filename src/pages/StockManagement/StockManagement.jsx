@@ -1,11 +1,11 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Factory, ArrowLeftRight, Truck, Package, Warehouse, Download, PackagePlus, Search, X } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import toast from 'react-hot-toast';
 import useAuthStore from '../../store/authStore';
 import { getAllProducts, getAllGodowns, getAllProductStock } from '../../services/masterService';
-import { getAllTransactions, deleteTransactionRow, getLedgerForBalances } from '../../services/stockService';
-import Pagination from '@/components/ui/pagination';
+import { getTransactionsPage, getTransactionByPairId, deleteTransactionRow, getLedgerForBalances } from '../../services/stockService';
+import { resolvePageSize } from '@/lib/pagination';
 import { Input } from '@/components/ui/input';
 import { formatQty } from '@/lib/qty';
 
@@ -48,6 +48,7 @@ const StockManagement = () => {
   const [godowns, setGodowns] = useState([]);
   const [productStockMap, setProductStockMap] = useState({});
   const [transactions, setTransactions] = useState([]);
+  const [totalTransactions, setTotalTransactions] = useState(0);
   const [txnLoading, setTxnLoading] = useState(true);
   // Running Balance per transaction: { [txn_id]: { product, godown } } —
   // product = that product's total across all godowns after the row,
@@ -59,10 +60,21 @@ const StockManagement = () => {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const fetchSeqRef = useRef(0);
 
   useEffect(() => {
-    setCurrentPage(1);
-  }, [filters, searchTerm]);
+    if (!searchTerm.trim()) {
+      setDebouncedSearch('');
+      setCurrentPage(1);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchTerm.trim());
+      setCurrentPage(1);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
 
   useEffect(() => {
     Promise.all([getAllProducts(), getAllGodowns(), getAllProductStock()])
@@ -84,33 +96,52 @@ const StockManagement = () => {
         setProductStockMap(map);
       })
       .catch(() => toast.error('Failed to load masters'));
-    fetchTransactions();
   }, []);
 
-  useEffect(() => { setCurrentPage(1); }, [filters]);
+  const buildBalancesMap = (ledger) => {
+    const productBal = {};
+    const godownBal = {};
+    const map = {};
+    for (const t of ledger) {
+      const delta = (BALANCE_IN_TYPES.includes(t.txn_type) ? 1 : -1) * (Number(t.qty) || 0);
+      const gKey = `${t.product_id}|${t.godown_id}`;
+      productBal[t.product_id] = (productBal[t.product_id] || 0) + delta;
+      godownBal[gKey] = (godownBal[gKey] || 0) + delta;
+      map[t.txn_id] = { product: productBal[t.product_id], godown: godownBal[gKey] };
+    }
+    return map;
+  };
 
-  const fetchTransactions = async (f = filters) => {
+  const fetchTransactions = useCallback(async (f = filters, page = currentPage, size = pageSize, search = debouncedSearch) => {
+    const seq = ++fetchSeqRef.current;
     setTxnLoading(true);
     try {
-      const [data, ledger] = await Promise.all([
-        getAllTransactions(f),
-        getLedgerForBalances({ product_id: f.product_id }),
-      ]);
-      setTransactions(data);
-      const productBal = {};
-      const godownBal = {};
-      const map = {};
-      for (const t of ledger) {
-        const delta = (BALANCE_IN_TYPES.includes(t.txn_type) ? 1 : -1) * (Number(t.qty) || 0);
-        const gKey = `${t.product_id}|${t.godown_id}`;
-        productBal[t.product_id] = (productBal[t.product_id] || 0) + delta;
-        godownBal[gKey] = (godownBal[gKey] || 0) + delta;
-        map[t.txn_id] = { product: productBal[t.product_id], godown: godownBal[gKey] };
-      }
-      setBalances(map);
-    } catch (err) { toast.error('Failed to load transactions'); }
-    setTxnLoading(false);
-  };
+      const res = await getTransactionsPage({
+        ...f,
+        search,
+        page,
+        pageSize: size,
+      });
+      if (seq !== fetchSeqRef.current) return;
+      const rows = res.data || [];
+      setTransactions(rows);
+      setTotalTransactions(res.total || 0);
+
+      const pageProductIds = [...new Set(rows.map((t) => t.product_id).filter(Boolean))];
+      const ledger = pageProductIds.length > 0
+        ? await getLedgerForBalances({ product_ids: pageProductIds })
+        : [];
+      if (seq !== fetchSeqRef.current) return;
+      setBalances(buildBalancesMap(ledger));
+    } catch (err) {
+      if (seq === fetchSeqRef.current) toast.error('Failed to load transactions');
+    }
+    if (seq === fetchSeqRef.current) setTxnLoading(false);
+  }, [filters, currentPage, pageSize, debouncedSearch]);
+
+  useEffect(() => {
+    fetchTransactions(filters, currentPage, pageSize, debouncedSearch);
+  }, [fetchTransactions, filters, currentPage, pageSize, debouncedSearch]);
 
   // productStockMap (the "Current stock" / "Available at source" figures
   // shown inline in every modal's Product/Grouping picker) was only ever
@@ -141,19 +172,26 @@ const StockManagement = () => {
   };
 
   const handleFilterChange = (key, value) => {
-    const newFilters = { ...filters, [key]: value };
-    setFilters(newFilters);
-    fetchTransactions(newFilters);
+    setFilters((prev) => ({ ...prev, [key]: value }));
+    setCurrentPage(1);
   };
 
-  const handleEdit = (txn) => {
+  const handleEdit = async (txn) => {
     if (!canEditOrDelete(user)) {
       toast.error('Permission denied. Only Admins can edit transactions.');
       return;
     }
     let editTxn = { ...txn, qty: String(Number(txn.qty)) };
     if (txn.pair_id) {
-      const pair = transactions.find(t => t.pair_id === txn.pair_id && t.txn_id !== txn.txn_id);
+      let pair = transactions.find(t => t.pair_id === txn.pair_id && t.txn_id !== txn.txn_id);
+      if (!pair) {
+        try {
+          const pairRows = await getTransactionByPairId(txn.pair_id);
+          pair = pairRows.find(t => t.txn_id !== txn.txn_id);
+        } catch {
+          pair = null;
+        }
+      }
       if (txn.txn_type === 'TRANSFER_OUT') {
         editTxn.from_godown_id = txn.godown_id;
         editTxn.to_godown_id = pair?.godown_id || '';
@@ -198,65 +236,49 @@ const StockManagement = () => {
 
   const handleSuccess = () => { setActiveModal(null); setEditingTransaction(null); fetchTransactions(); refreshProductStock(); };
 
-  const filteredTransactions = useMemo(() => {
-    if (!searchTerm.trim()) return transactions;
-    const term = searchTerm.trim().toLowerCase();
-    return transactions.filter(t => {
-      const productName = (t.products?.name || '').toLowerCase();
-      const godownName = (t.godowns?.name || '').toLowerCase();
-      const liftNum = (t.lifting_number || '').toLowerCase();
-      const dispatchNum = (t.dispatch_number || '').toLowerCase();
-      const lrNum = (t.lr_number || '').toLowerCase();
-      const typeStr = (t.txn_type === 'IN_FACTORY' ? 'godown in' : t.txn_type || '').replace(/_/g, ' ').toLowerCase();
-      const dateStr = (t.dispatch_plans?.dispatch_date || t.txn_date || '').toLowerCase();
-      const qtyStr = String(t.qty || '');
-      const notesStr = (t.notes || t.remarks || '').toLowerCase();
-
-      return productName.includes(term) ||
-        godownName.includes(term) ||
-        liftNum.includes(term) ||
-        dispatchNum.includes(term) ||
-        lrNum.includes(term) ||
-        typeStr.includes(term) ||
-        dateStr.includes(term) ||
-        qtyStr.includes(term) ||
-        notesStr.includes(term);
-    });
-  }, [transactions, searchTerm]);
-
   // Exports every transaction matching current filters and search (not just the
   // current page) — same columns and Type/Lift-Dispatch/Qty-sign conventions
   // as the on-screen table, so the file reads exactly like what's shown.
   const IN_TYPES = ['OPEN_STOCK', 'IN_FACTORY', 'TRANSFER_IN', 'ADJUSTMENT_IN', 'PURCHASE_IN', 'PURCHASE_IN(TPT)'];
-  const handleExport = () => {
-    if (filteredTransactions.length === 0) {
+  const handleExport = async () => {
+    if (totalTransactions === 0) {
       toast.error('No transactions to export.');
       return;
     }
-    const rows = filteredTransactions.map(t => ({
-      // OUT_GODOWN rows read as their planned Dispatch Date (from the linked
-      // dispatch_plans row), not the capped txn_date — same as the on-screen
-      // table (see displayDate in TransactionTable.jsx).
-      'Date': t.dispatch_plans?.dispatch_date || t.txn_date,
-      'Product Name': t.products?.name || '-',
-      'Unit': t.products?.unit ? t.products.unit.toUpperCase() : '-',
-      'Godown': t.godowns?.name || '-',
-      'Type': t.txn_type === 'IN_FACTORY' ? 'GODOWN IN' : t.txn_type.replace(/_/g, ' '),
-      'Lift/Dispatch #': t.txn_type === 'PURCHASE_IN' ? (t.lifting_number || '—') : (t.dispatch_number || t.lr_number || '—'),
-      'Qty': `${IN_TYPES.includes(t.txn_type) ? '+' : '-'}${formatQty(t.qty)}`,
-      'Balance': balances[t.txn_id] ? formatQty(filters.godown_id ? balances[t.txn_id].godown : balances[t.txn_id].product) : '',
-    }));
-    const ws = XLSX.utils.json_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Transaction History');
-    XLSX.writeFile(wb, `Transaction_History_${new Date().toISOString().split('T')[0]}.xlsx`);
+    const toastId = toast.loading('Exporting transactions...');
+    try {
+      const res = await getTransactionsPage({ ...filters, search: debouncedSearch, all: true });
+      const exportTxns = res.data || [];
+      if (exportTxns.length === 0) {
+        toast.error('No transactions to export.', { id: toastId });
+        return;
+      }
+      const productIds = [...new Set(exportTxns.map((t) => t.product_id).filter(Boolean))];
+      const ledger = productIds.length > 0 ? await getLedgerForBalances({ product_ids: productIds }) : [];
+      const exportBalances = buildBalancesMap(ledger);
+      const isGodownScope = Boolean(filters.godown_id && filters.godown_id !== 'all');
+      const rows = exportTxns.map(t => ({
+        'Date': t.dispatch_plans?.dispatch_date || t.txn_date,
+        'Product Name': t.products?.name || '-',
+        'Unit': t.products?.unit ? t.products.unit.toUpperCase() : '-',
+        'Godown': t.godowns?.name || '-',
+        'Type': t.txn_type === 'IN_FACTORY' ? 'GODOWN IN' : t.txn_type.replace(/_/g, ' '),
+        'Lift/Dispatch #': t.txn_type === 'PURCHASE_IN' ? (t.lifting_number || '—') : (t.dispatch_number || t.lr_number || '—'),
+        'Qty': `${IN_TYPES.includes(t.txn_type) ? '+' : '-'}${formatQty(t.qty)}`,
+        'Balance': exportBalances[t.txn_id] ? formatQty(isGodownScope ? exportBalances[t.txn_id].godown : exportBalances[t.txn_id].product) : '',
+      }));
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Transaction History');
+      XLSX.writeFile(wb, `Transaction_History_${new Date().toISOString().split('T')[0]}.xlsx`);
+      toast.success('Transactions exported', { id: toastId });
+    } catch {
+      toast.error('Failed to export transactions', { id: toastId });
+    }
   };
 
-  const totalTransactionPages = Math.max(1, Math.ceil(filteredTransactions.length / pageSize));
-  const currentTransactions = useMemo(() => {
-    const start = (currentPage - 1) * pageSize;
-    return filteredTransactions.slice(start, start + pageSize);
-  }, [filteredTransactions, currentPage, pageSize]);
+  const effectivePageSize = resolvePageSize(pageSize, totalTransactions, [50, 100, 200]);
+  const totalTransactionPages = Math.max(1, Math.ceil(totalTransactions / effectivePageSize));
 
   return (
     <div className="flex flex-col gap-6 shrink-0 pb-2">
@@ -285,7 +307,7 @@ const StockManagement = () => {
           <div className="flex items-center gap-2">
             <h3 className="font-semibold text-slate-800">Transaction History</h3>
             <span className="text-xs text-slate-400 font-normal">
-              ({filteredTransactions.length}{filteredTransactions.length !== transactions.length ? ` of ${transactions.length}` : ''})
+              ({totalTransactions})
             </span>
           </div>
           <div className="flex items-center gap-3">
@@ -318,10 +340,10 @@ const StockManagement = () => {
           </div>
         </div>
         <TransactionTable 
-          transactions={currentTransactions}
+          transactions={transactions}
           balances={balances}
-          balanceScope={filters.godown_id ? 'godown' : 'product'} 
-          totalItems={filteredTransactions.length}
+          balanceScope={filters.godown_id && filters.godown_id !== 'all' ? 'godown' : 'product'} 
+          totalItems={totalTransactions}
           searchTerm={searchTerm}
           loading={txnLoading} 
           onEdit={handleEdit}
@@ -330,7 +352,7 @@ const StockManagement = () => {
           totalPages={totalTransactionPages}
           pageSize={pageSize}
           onPageChange={setCurrentPage}
-          onPageSizeChange={setPageSize}
+          onPageSizeChange={(size) => { setPageSize(size); setCurrentPage(1); }}
         />
       </div>
 

@@ -36,6 +36,7 @@ import { DatePicker } from '@/components/ui/date-picker';
 import Pagination from '@/components/ui/pagination';
 import TableScrollSync from '@/components/TableScrollSync';
 import TransactionDetailModal from './TransactionDetailModal';
+import { getPageSizeOptions, resolvePageSize } from '@/lib/pagination';
 
 const ACTION_CONFIG = {
   CREATE: {
@@ -410,9 +411,11 @@ const TransactionHistory = () => {
   };
 
   // Pagination calculation
-  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
-  const startIndex = totalCount === 0 ? 0 : (page - 1) * pageSize + 1;
-  const endIndex = Math.min(page * pageSize, totalCount);
+  const pageSizeOptions = getPageSizeOptions(totalCount, [25, 50, 100]);
+  const effectivePageSize = resolvePageSize(pageSize, totalCount, [25, 50, 100]);
+  const totalPages = Math.max(1, Math.ceil(totalCount / effectivePageSize));
+  const startIndex = totalCount === 0 ? 0 : (page - 1) * effectivePageSize + 1;
+  const endIndex = Math.min(page * effectivePageSize, totalCount);
 
   // Dropdown options
   const moduleOptions = useMemo(
@@ -843,16 +846,16 @@ const TransactionHistory = () => {
           <div className="flex items-center gap-2 text-xs text-slate-500">
             <span>Show</span>
             <select
-              value={pageSize}
+              value={effectivePageSize}
               onChange={(e) => {
                 setPageSize(Number(e.target.value));
                 setPage(1);
               }}
               className="h-8 px-2 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs font-medium focus:outline-none focus:ring-1 focus:ring-blue-500"
             >
-              <option value={25}>25</option>
-              <option value={50}>50</option>
-              <option value={100}>100</option>
+              {pageSizeOptions.map((val) => (
+                <option key={val} value={val}>{val}</option>
+              ))}
             </select>
             <span>records per page</span>
           </div>

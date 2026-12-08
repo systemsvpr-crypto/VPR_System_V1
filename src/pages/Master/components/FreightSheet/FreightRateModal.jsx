@@ -3,13 +3,22 @@ import { X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { createFreightRate, updateFreightRate } from '@/services/transporterService';
+import { createFreightRate, updateFreightRate, getAllTransporters } from '@/services/transporterService';
 
-const FreightRateModal = ({ isOpen, onClose, onSuccess, transporters, editingRate }) => {
+const FreightRateModal = ({ isOpen, onClose, onSuccess, transporters: propTransporters = [], editingRate }) => {
+  const [transporters, setTransporters] = useState(propTransporters);
   const [form, setForm] = useState({
     transporter_id: '', city: '', rate_with_gst: '', rate_without_gst: ''
   });
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (propTransporters && propTransporters.length > 0) {
+      setTransporters(propTransporters);
+    } else if (isOpen) {
+      getAllTransporters().then(setTransporters).catch(() => {});
+    }
+  }, [isOpen, propTransporters]);
 
   useEffect(() => {
     if (!isOpen) return;

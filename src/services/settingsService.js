@@ -1,13 +1,38 @@
-import { supabase } from '../supabase';
+import { supabase, fetchAllRows, fetchRangeRowsWithCount } from '../supabase';
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const fetchUsersPage = async ({ page = 1, pageSize = 10, search = '' } = {}) => {
+  const from = (Math.max(1, page) - 1) * pageSize;
+  const to = from + pageSize - 1;
+  const safeSearch = (search || '').trim().replace(/[,()]/g, ' ').trim();
+
+  const buildQuery = () => {
+    let q = supabase.from('users').select('*', { count: 'exact' }).order('created_at', { ascending: false });
+    if (safeSearch) {
+      const orParts = [
+        `full_name.ilike.%${safeSearch}%`,
+        `email.ilike.%${safeSearch}%`,
+        `designation.ilike.%${safeSearch}%`,
+        `username.ilike.%${safeSearch}%`,
+      ];
+      if (UUID_REGEX.test(safeSearch)) {
+        orParts.push(`user_id.eq.${safeSearch}`);
+      }
+      q = q.or(orParts.join(','));
+    }
+    return q;
+  };
+
+  const { data, count } = await fetchRangeRowsWithCount(buildQuery, from, to);
+  return { data: data || [], total: count || 0 };
+};
 
 export const fetchAllUsers = async () => {
-  const { data, error } = await supabase
+  return fetchAllRows(() => supabase
     .from('users')
     .select('*')
-    .order('created_at', { ascending: false });
-
-  if (error) throw error;
-  return data || [];
+    .order('created_at', { ascending: false }));
 };
 
 export const createUser = async (userData) => {

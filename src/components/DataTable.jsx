@@ -1,6 +1,7 @@
 import React from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import DragScrollTable from './DragScrollTable';
+import { getPageSizeOptions, resolvePageSize } from '@/lib/pagination';
 
 /**
  * DataTable Component
@@ -27,6 +28,13 @@ const DataTable = ({
 }) => {
   const isCardView = viewMode === 'card';
   const isTableView = viewMode === 'table';
+
+  const dynamicPageSizeOptions = getPageSizeOptions(totalResults, itemsPerPageOptions);
+  const effectiveItemsPerPage = resolvePageSize(itemsPerPage, totalResults, itemsPerPageOptions);
+  const effectiveTotalPages = totalResults > 0
+    ? Math.max(1, Math.ceil(totalResults / effectiveItemsPerPage))
+    : (totalPages || 1);
+  const safeCurrentPage = Math.min(Math.max(1, currentPage || 1), effectiveTotalPages);
 
   const cardWrapperClass = isCardView 
     ? 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-3 gap-5 p-4 flex-1 min-h-0 overflow-y-auto custom-scrollbar bg-slate-50/50 content-start'
@@ -110,34 +118,41 @@ const DataTable = ({
           {/* Left Side: Row Dropdown */}
           <div className="flex items-center gap-2">
             <select
-              value={itemsPerPage}
-              onChange={(e) => onItemsPerPageChange(Number(e.target.value))}
+              value={effectiveItemsPerPage}
+              onChange={(e) => {
+                const nextSize = Number(e.target.value);
+                onItemsPerPageChange(nextSize);
+                const nextTotalPages = totalResults > 0 ? Math.max(1, Math.ceil(totalResults / nextSize)) : 1;
+                if (safeCurrentPage > nextTotalPages && onPageChange) {
+                  onPageChange(1);
+                }
+              }}
               className="ring-1 ring-royal-600/25 rounded-xl px-2 py-1 focus:outline-none focus:ring-2 focus:ring-royal-500/30 bg-white font-medium text-xs md:text-sm"
             >
-              {itemsPerPageOptions.map(val => (
+              {dynamicPageSizeOptions.map(val => (
                 <option key={val} value={val}>{val}</option>
               ))}
             </select>
             <span className="text-[10px] md:text-sm text-ink-body whitespace-nowrap font-medium hidden sm:inline">
-              {totalResults > 0 ? ((currentPage - 1) * itemsPerPage) + 1 : 0}-{Math.min(currentPage * itemsPerPage, totalResults)} of {totalResults}
+              {totalResults > 0 ? ((safeCurrentPage - 1) * effectiveItemsPerPage) + 1 : 0}-{Math.min(safeCurrentPage * effectiveItemsPerPage, totalResults)} of {totalResults}
             </span>
           </div>
 
           {/* Right Side: Pagination Controls */}
           <div className="flex items-center gap-2 md:gap-4 text-gray-700">
             <button
-              onClick={() => onPageChange(currentPage - 1)}
-              disabled={currentPage === 1}
+              onClick={() => onPageChange(safeCurrentPage - 1)}
+              disabled={safeCurrentPage === 1}
               className="p-1.5 md:px-2 md:py-1 ring-1 ring-royal-600/25 rounded-xl bg-white disabled:opacity-50 disabled:cursor-not-allowed hover:bg-royal-50 transition flex items-center justify-center text-royal-600"
             >
               <ChevronLeft size={16} strokeWidth={2.5} />
             </button>
             <div className="flex items-center text-xs md:text-sm font-semibold text-gray-600">
-              {currentPage} / {totalPages || 1}
+              {safeCurrentPage} / {effectiveTotalPages || 1}
             </div>
             <button
-              onClick={() => onPageChange(currentPage + 1)}
-              disabled={currentPage === totalPages || totalPages === 0}
+              onClick={() => onPageChange(safeCurrentPage + 1)}
+              disabled={safeCurrentPage === effectiveTotalPages || effectiveTotalPages === 0}
               className="p-1.5 md:px-2 md:py-1 ring-1 ring-royal-600/25 rounded-xl bg-white disabled:opacity-50 disabled:cursor-not-allowed hover:bg-royal-50 transition flex items-center justify-center text-royal-600"
             >
               <ChevronRight size={16} strokeWidth={2.5} />
@@ -153,10 +168,12 @@ const areEqual = (prevProps, nextProps) => {
   // Compare scalar props
   if (prevProps.hidePagination !== nextProps.hidePagination) return false;
   if (prevProps.currentPage !== nextProps.currentPage) return false;
+  if (prevProps.totalPages !== nextProps.totalPages) return false;
   if (prevProps.itemsPerPage !== nextProps.itemsPerPage) return false;
   if (prevProps.totalResults !== nextProps.totalResults) return false;
   if (prevProps.minWidth !== nextProps.minWidth) return false;
   if (prevProps.viewMode !== nextProps.viewMode) return false;
+  if (prevProps.itemsPerPageOptions?.join(',') !== nextProps.itemsPerPageOptions?.join(',')) return false;
 
   // Compare headers (usually static, but check length)
   if (prevProps.headers.length !== nextProps.headers.length) return false;

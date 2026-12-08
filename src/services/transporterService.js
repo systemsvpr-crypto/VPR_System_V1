@@ -1,12 +1,31 @@
-import { supabase, fetchAllRows } from '../supabase';
+import { supabase, fetchAllRows, fetchRangeRowsWithCount } from '../supabase';
+
+export const getTransportersPage = async ({ page = 1, pageSize = 50, search = '' } = {}) => {
+  const from = (Math.max(1, page) - 1) * pageSize;
+  const to = from + pageSize - 1;
+  const safeSearch = (search || '').trim().replace(/[,()]/g, ' ').trim();
+
+  const buildQuery = () => {
+    let q = supabase.from('transporters').select('*', { count: 'exact' }).order('name', { ascending: true });
+    if (safeSearch) {
+      q = q.or([
+        `name.ilike.%${safeSearch}%`,
+        `vehicle_number.ilike.%${safeSearch}%`,
+        `driver_phone_number.ilike.%${safeSearch}%`,
+      ].join(','));
+    }
+    return q;
+  };
+
+  const { data, count } = await fetchRangeRowsWithCount(buildQuery, from, to);
+  return { data: data || [], total: count || 0 };
+};
 
 export const getAllTransporters = async () => {
-  const { data, error } = await supabase
+  return fetchAllRows(() => supabase
     .from('transporters')
     .select('*')
-    .order('name', { ascending: true });
-  if (error) throw error;
-  return data || [];
+    .order('name', { ascending: true }));
 };
 
 // Every transporter also needs a matching godown (Type = Transporter) so it shows
@@ -134,15 +153,49 @@ export const getLiftsMovedOutOfTransporterGodown = async () => {
 // ─── Freight Rate Functions ───────────────────────────────────────────────────
 
 export const getFreightRates = async () => {
-  const { data, error } = await supabase
+  return fetchAllRows(() => supabase
     .from('freight_rates')
     .select(`
       *,
       transporters:transporter_id(transporter_id, name)
     `)
-    .order('created_at', { ascending: false });
-  if (error) throw error;
-  return data || [];
+    .order('created_at', { ascending: false }));
+};
+
+export const getFreightRatesPage = async ({ page = 1, pageSize = 50, search = '' } = {}) => {
+  const from = (Math.max(1, page) - 1) * pageSize;
+  const to = from + pageSize - 1;
+  const safeSearch = (search || '').trim().replace(/[,()]/g, ' ').trim();
+
+  let matchingTransporterIds = [];
+  if (safeSearch) {
+    const tRows = await fetchAllRows(() => supabase
+      .from('transporters')
+      .select('transporter_id')
+      .ilike('name', `%${safeSearch}%`));
+    matchingTransporterIds = tRows.map((t) => t.transporter_id).filter(Boolean);
+  }
+
+  const buildQuery = () => {
+    let q = supabase
+      .from('freight_rates')
+      .select(`
+        *,
+        transporters:transporter_id(transporter_id, name)
+      `, { count: 'exact' })
+      .order('created_at', { ascending: false });
+    if (safeSearch) {
+      const orParts = [`city.ilike.%${safeSearch}%`];
+      if (matchingTransporterIds.length > 0 && matchingTransporterIds.length <= 100) {
+        orParts.push(`transporter_id.in.(${matchingTransporterIds.join(',')})`);
+      }
+      q = q.or(orParts.join(','));
+    }
+    return q;
+  };
+
+  const { data, count } = await fetchRangeRowsWithCount(buildQuery, from, to);
+  return { data: data || [], total: count || 0 };
 };
 
 export const createFreightRate = async ({ transporter_id, city, rate_with_gst, rate_without_gst }) => {

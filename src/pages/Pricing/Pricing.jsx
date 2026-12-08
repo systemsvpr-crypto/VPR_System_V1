@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   IndianRupee,
   Search,
@@ -15,6 +15,7 @@ import toast from 'react-hot-toast';
 import useAuthStore from '../../store/authStore';
 import {
   getAllPricingGroups,
+  getPricingGroupsPage,
   deletePricingGroup,
   bulkUpdatePricingGroups,
   bulkDeletePricingGroups,
@@ -31,16 +32,22 @@ import PricingImportModal from './components/PricingImportModal';
 import { downloadPricingTemplate } from './pricingImportTemplate';
 import { TabSwitcher } from '../../components/StandardButtons';
 import { canEditOrDelete } from '@/lib/permissions';
+import { resolvePageSize } from '@/lib/pagination';
 
 const Pricing = () => {
   const { user } = useAuthStore();
   const userCanEdit = canEditOrDelete(user);
   const [groups, setGroups] = useState([]);
+  const [totalItems, setTotalItems] = useState(0);
+  const [allCount, setAllCount] = useState(null);
+  const [needsReviewCount, setNeedsReviewCount] = useState(null);
+  const [importExistingGroups, setImportExistingGroups] = useState([]);
   const [ranks, setRanks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [activeTab, setActiveTab] = useState('all'); // 'all' | 'needs_review'
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [rateFilter, setRateFilter] = useState('all'); // 'all' | 'configured' | 'missing'
 
   // Multi-selection & inline bulk edit state
@@ -63,122 +70,92 @@ const Pricing = () => {
   // Pagination state - default to 100 records
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(100);
+  const fetchSeqRef = useRef(0);
+  const ranksRef = useRef([]);
 
   useEffect(() => {
-    loadGroups();
-  }, []);
+    if (!searchTerm.trim()) {
+      setDebouncedSearch('');
+      setCurrentPage(1);
+      return;
+    }
+    const t = setTimeout(() => {
+      setDebouncedSearch(searchTerm.trim());
+      setCurrentPage(1);
+    }, 250);
+    return () => clearTimeout(t);
+  }, [searchTerm]);
 
-  const loadGroups = async (isRefresh = false) => {
+  useEffect(() => {
+    if (pricingImportModalOpen && importExistingGroups.length === 0) {
+      getAllPricingGroups().then(setImportExistingGroups).catch(() => {});
+    }
+  }, [pricingImportModalOpen, importExistingGroups.length]);
+
+  const loadGroups = useCallback(async (isRefresh = false) => {
+    const seq = ++fetchSeqRef.current;
     try {
       if (isRefresh) setRefreshing(true);
       else setLoading(true);
 
-      const [ranksData, groupsData] = await Promise.all([
-        getAllRanks().catch((err) => {
+      let activeRanks = ranksRef.current;
+      if (activeRanks.length === 0) {
+        const ranksData = await getAllRanks().catch((err) => {
           console.error('Failed to load ranks:', err);
           return [];
-        }),
-        getAllPricingGroups(),
-      ]);
-      // Only active ranks get a rate column in Pricing.
-      setRanks((ranksData || []).filter((r) => r.is_active !== false));
-      setGroups(groupsData || []);
+        });
+        activeRanks = (ranksData || []).filter((r) => r.is_active !== false);
+        ranksRef.current = activeRanks;
+        if (seq === fetchSeqRef.current) setRanks(activeRanks);
+      }
+
+      const res = await getPricingGroupsPage({
+        page: currentPage,
+        pageSize: itemsPerPage,
+        search: debouncedSearch,
+        activeTab,
+        rateFilter,
+        ranks: activeRanks,
+      });
+      if (seq !== fetchSeqRef.current) return;
+
+      setGroups(res.data || []);
+      setTotalItems(res.total || 0);
+      if (activeTab === 'all' && !debouncedSearch && rateFilter === 'all') {
+        setAllCount(res.total || 0);
+      }
+      if (activeTab === 'needs_review' && !debouncedSearch) {
+        setNeedsReviewCount(res.total || 0);
+      }
     } catch (err) {
-      console.error('Failed to load pricing groups:', err);
-      toast.error('Failed to load product group pricing data');
+      if (seq === fetchSeqRef.current) {
+        console.error('Failed to load pricing groups:', err);
+        toast.error('Failed to load product group pricing data');
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (seq === fetchSeqRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    }
+  }, [currentPage, itemsPerPage, debouncedSearch, activeTab, rateFilter]);
+
+  useEffect(() => {
+    loadGroups();
+  }, [loadGroups]);
+
+  const effectiveItemsPerPage = resolvePageSize(itemsPerPage, totalItems, [50, 100, 200, 500]);
+  const totalPages = Math.max(1, Math.ceil(totalItems / effectiveItemsPerPage));
+  const paginatedGroups = groups;
+
+  const handleDownloadTemplate = async () => {
+    try {
+      const all = await getAllPricingGroups();
+      downloadPricingTemplate(ranks, all);
+    } catch {
+      toast.error('Failed to prepare template');
     }
   };
-
-  // Automatic Pricing Alert: Groups whose purchase rate has changed and need rank rate review
-  const needsReviewGroups = useMemo(() => {
-    return groups.filter((g) => {
-      // 1. Purchase rate has changed: both last_purchase_rate and current_purchase_rate must exist and differ
-      const hasRateChanged =
-        g.last_purchase_rate !== null &&
-        g.last_purchase_rate !== undefined &&
-        g.current_purchase_rate !== null &&
-        g.current_purchase_rate !== undefined &&
-        Number(g.current_purchase_rate) !== Number(g.last_purchase_rate);
-
-      if (!hasRateChanged) return false;
-
-      // 2. Once the pricing person updates and saves all active rank rates, the alert disappears
-      const hasAllRankRates = ranks.length > 0 && ranks.every((r) => {
-        const val = g.rank_rates?.[r.rank_name] ?? (
-          r.rank_name === 'A' ? g.a_rate :
-            r.rank_name === 'B' ? g.b_rate :
-              r.rank_name === 'C' ? g.c_rate : null
-        );
-        return val !== null && val !== undefined && String(val).trim() !== '';
-      });
-
-      if (!hasAllRankRates || !g.abc_updated_on) return true;
-
-      if (g.rate_changed_on) {
-        const rateChangedTime = new Date(g.rate_changed_on).getTime();
-        const abcUpdatedTime = new Date(g.abc_updated_on).getTime();
-        if (abcUpdatedTime < rateChangedTime) return true;
-      }
-
-      return false;
-    });
-  }, [groups, ranks]);
-
-  // Filtered groups based on activeTab ('all' or 'needs_review')
-  const displayedGroups = useMemo(() => {
-    const baseList = activeTab === 'needs_review' ? needsReviewGroups : groups;
-    return baseList.filter((g) => {
-      const matchesSearch = !searchTerm || g.group_name?.toLowerCase().includes(searchTerm.toLowerCase().trim());
-      if (!matchesSearch) return false;
-
-      if (activeTab === 'all') {
-        const hasAnyRate = ranks.length > 0
-          ? ranks.some((r) => {
-            const val = g.rank_rates?.[r.rank_name] ?? (
-              r.rank_name === 'A' ? g.a_rate :
-                r.rank_name === 'B' ? g.b_rate :
-                  r.rank_name === 'C' ? g.c_rate : null
-            );
-            return val !== null && val !== undefined && String(val).trim() !== '';
-          })
-          : Boolean(g.rank_rates && Object.values(g.rank_rates).some(v => v !== null && v !== undefined && String(v).trim() !== ''));
-
-        if (rateFilter === 'configured') return hasAnyRate;
-        if (rateFilter === 'missing') return !hasAnyRate;
-      }
-      return true;
-    });
-  }, [groups, needsReviewGroups, activeTab, searchTerm, rateFilter, ranks]);
-
-  // Counts for filters
-  const counts = useMemo(() => {
-    const total = groups.length;
-    const configured = groups.filter((g) => {
-      return ranks.length > 0
-        ? ranks.some((r) => {
-          const val = g.rank_rates?.[r.rank_name] ?? (
-            r.rank_name === 'A' ? g.a_rate :
-              r.rank_name === 'B' ? g.b_rate :
-                r.rank_name === 'C' ? g.c_rate : null
-          );
-          return val !== null && val !== undefined && String(val).trim() !== '';
-        })
-        : Boolean(g.rank_rates && Object.values(g.rank_rates).some(v => v !== null && v !== undefined && String(v).trim() !== ''));
-    }).length;
-    const missing = total - configured;
-    return { total, configured, missing, needsReview: needsReviewGroups.length };
-  }, [groups, needsReviewGroups, ranks]);
-
-  // Paginated slice for current active tab
-  const paginatedGroups = useMemo(() => {
-    const start = (currentPage - 1) * itemsPerPage;
-    return displayedGroups.slice(start, start + itemsPerPage);
-  }, [displayedGroups, currentPage, itemsPerPage]);
-
-  const totalPages = Math.ceil(displayedGroups.length / itemsPerPage) || 1;
 
   // --- Multi-Selection Handlers ---
   const handleToggleSelect = (groupId) => {
@@ -471,10 +448,12 @@ const Pricing = () => {
               label: (
                 <div className="flex items-center gap-2">
                   <span>All Pricing</span>
-                  <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${activeTab === 'all' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
-                    }`}>
-                    {counts.total}
-                  </span>
+                  {allCount !== null && (
+                    <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${activeTab === 'all' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+                      }`}>
+                      {allCount}
+                    </span>
+                  )}
                 </div>
               ),
             },
@@ -482,18 +461,20 @@ const Pricing = () => {
               id: 'needs_review',
               label: (
                 <div className="flex items-center gap-2">
-                  <AlertTriangle size={15} className={needsReviewGroups.length > 0 ? (activeTab === 'needs_review' ? 'text-white animate-pulse' : 'text-amber-500 animate-pulse') : ''} />
+                  <AlertTriangle size={15} className={(needsReviewCount || 0) > 0 ? (activeTab === 'needs_review' ? 'text-white animate-pulse' : 'text-amber-500 animate-pulse') : ''} />
                   <span>Needs Review</span>
-                  {needsReviewGroups.length > 0 ? (
-                    <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${activeTab === 'needs_review' ? 'bg-white text-blue-700' : 'bg-amber-100 text-amber-800 border border-amber-300'
-                      }`}>
-                      {needsReviewGroups.length}
-                    </span>
-                  ) : (
-                    <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${activeTab === 'needs_review' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
-                      }`}>
-                      0
-                    </span>
+                  {needsReviewCount !== null && (
+                    needsReviewCount > 0 ? (
+                      <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${activeTab === 'needs_review' ? 'bg-white text-blue-700' : 'bg-amber-100 text-amber-800 border border-amber-300'
+                        }`}>
+                        {needsReviewCount}
+                      </span>
+                    ) : (
+                      <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${activeTab === 'needs_review' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
+                        }`}>
+                        0
+                      </span>
+                    )
                   )}
                 </div>
               ),
@@ -569,7 +550,7 @@ const Pricing = () => {
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => downloadPricingTemplate(ranks, groups)}
+              onClick={handleDownloadTemplate}
               className="h-8 px-2.5 text-xs text-slate-600 gap-1.5 cursor-pointer"
               title="Download CSV template for Pricing groups and Rank rates"
             >
@@ -608,7 +589,7 @@ const Pricing = () => {
       <div className="bg-white border border-slate-200 rounded-xl shadow-xs flex flex-col flex-1">
         <PricingTable
           groups={paginatedGroups}
-          totalItems={displayedGroups.length}
+          totalItems={totalItems}
           loading={loading}
           searchTerm={searchTerm}
           onViewHistory={handleOpenHistory}
@@ -669,9 +650,9 @@ const Pricing = () => {
       <PricingImportModal
         isOpen={pricingImportModalOpen}
         onClose={() => setPricingImportModalOpen(false)}
-        existingGroups={groups}
+        existingGroups={importExistingGroups}
         ranks={ranks}
-        onImportComplete={loadGroups}
+        onImportComplete={() => { setImportExistingGroups([]); loadGroups(); }}
         userCanEdit={userCanEdit}
         user={user}
       />

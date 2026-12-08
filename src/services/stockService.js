@@ -1,4 +1,4 @@
-import { supabase, fetchAllRows } from '../supabase';
+import { supabase, fetchAllRows, fetchAllRowsInChunks, fetchAllRowsWithCount, fetchRangeRowsWithCount } from '../supabase';
 import { hasValidQtyPrecision, formatQty } from '../lib/qty';
 
 const getTodayLocal = () => {
@@ -893,6 +893,102 @@ export const deleteTransactionRow = async (txnId) => {
   return { deleted: idsToDelete };
 };
 
+export const getTransactionsPage = async ({
+  product_id,
+  godown_id,
+  txn_type,
+  from_date,
+  to_date,
+  search = '',
+  page = 1,
+  pageSize = 50,
+  all = false,
+} = {}) => {
+  const safeSearch = (search || '').trim().replace(/[,()]/g, ' ').trim();
+  let matchingProductIds = [];
+  let matchingGodownIds = [];
+
+  if (safeSearch) {
+    const [pRows, gRows] = await Promise.all([
+      fetchAllRows(() => supabase.from('products').select('product_id').ilike('name', `%${safeSearch}%`)),
+      fetchAllRows(() => supabase.from('godowns').select('godown_id').ilike('name', `%${safeSearch}%`)),
+    ]);
+    matchingProductIds = pRows.map((p) => p.product_id).filter(Boolean);
+    matchingGodownIds = gRows.map((g) => g.godown_id).filter(Boolean);
+  }
+
+  const buildQuery = () => {
+    let query = supabase
+      .from('transactions')
+      .select(`
+        *,
+        products ( name, unit ),
+        godowns ( name ),
+        dispatch_plans ( dispatch_date )
+      `, { count: 'exact' })
+      .eq('is_void', false)
+      .order('txn_date', { ascending: false })
+      .order('created_at', { ascending: false });
+
+    if (product_id && product_id !== 'all') query = query.eq('product_id', product_id);
+    if (godown_id && godown_id !== 'all') query = query.eq('godown_id', godown_id);
+    if (txn_type && txn_type !== 'all') query = query.eq('txn_type', txn_type);
+    if (from_date) query = query.gte('txn_date', from_date);
+    if (to_date) query = query.lte('txn_date', to_date);
+
+    if (safeSearch) {
+      const orParts = [
+        `lifting_number.ilike.%${safeSearch}%`,
+        `dispatch_number.ilike.%${safeSearch}%`,
+        `lr_number.ilike.%${safeSearch}%`,
+      ];
+      const upperSearch = safeSearch.toUpperCase().replace(/\s+/g, '_');
+      if (/^[A-Z0-9_()]+$/.test(upperSearch)) {
+        // Match enum-like text via known txn_type values
+        const KNOWN_TYPES = ['OPEN_STOCK', 'IN_FACTORY', 'PRODUCTION_IN', 'TRANSFER_IN', 'TRANSFER_OUT', 'OUT_GODOWN', 'ADJUSTMENT_IN', 'ADJUSTMENT_OUT', 'PURCHASE_IN', 'PURCHASE_IN(TPT)'];
+        const matchedTypes = KNOWN_TYPES.filter((t) =>
+          t.includes(upperSearch) || (t === 'IN_FACTORY' && 'GODOWN_IN'.includes(upperSearch))
+        );
+        matchedTypes.forEach((t) => orParts.push(`txn_type.eq.${t}`));
+      }
+      if (/^\d{4}-\d{2}-\d{2}$/.test(safeSearch)) {
+        orParts.push(`txn_date.eq.${safeSearch}`);
+      }
+      if (/^\d+(\.\d+)?$/.test(safeSearch)) {
+        orParts.push(`qty.eq.${Number(safeSearch)}`);
+      }
+      if (matchingProductIds.length > 0 && matchingProductIds.length <= 100) {
+        orParts.push(`product_id.in.(${matchingProductIds.join(',')})`);
+      }
+      if (matchingGodownIds.length > 0 && matchingGodownIds.length <= 100) {
+        orParts.push(`godown_id.in.(${matchingGodownIds.join(',')})`);
+      }
+      query = query.or(orParts.join(','));
+    }
+    return query;
+  };
+
+  if (all) {
+    const { data, count } = await fetchAllRowsWithCount(buildQuery);
+    return { data: data || [], total: count || 0 };
+  }
+
+  const from = (Math.max(1, page) - 1) * pageSize;
+  const to = from + pageSize - 1;
+  const { data, count } = await fetchRangeRowsWithCount(buildQuery, from, to);
+  return { data: data || [], total: count || 0 };
+};
+
+export const getTransactionByPairId = async (pair_id) => {
+  const { data, error } = await supabase
+    .from('transactions')
+    .select('*')
+    .eq('pair_id', pair_id)
+    .eq('is_void', false);
+  if (error) throw error;
+  return data || [];
+};
+
 export const getAllTransactions = async ({ product_id, godown_id, txn_type, from_date, to_date } = {}) => {
   const buildQuery = () => {
     let query = supabase
@@ -918,12 +1014,12 @@ export const getAllTransactions = async ({ product_id, godown_id, txn_type, from
   return fetchAllRows(buildQuery);
 };
 
-// Every live ledger row (optionally for one product), oldest first — same
+// Every live ledger row (optionally for one product or a list of product_ids), oldest first — same
 // order the Transaction History table uses, just reversed — so a running
 // Balance can be built over the product's full history, whatever date /
 // type / search filters are applied to the table itself.
-export const getLedgerForBalances = async ({ product_id } = {}) => {
-  return fetchAllRows(() => {
+export const getLedgerForBalances = async ({ product_id, product_ids } = {}) => {
+  const makeQuery = (ids) => {
     let query = supabase
       .from('transactions')
       .select('txn_id, product_id, godown_id, txn_type, qty, txn_date, created_at')
@@ -931,9 +1027,23 @@ export const getLedgerForBalances = async ({ product_id } = {}) => {
       .order('txn_date', { ascending: true })
       .order('created_at', { ascending: true })
       .order('txn_id', { ascending: true });
-    if (product_id && product_id !== 'all') query = query.eq('product_id', product_id);
+    if (ids && ids.length > 0) {
+      query = query.in('product_id', ids);
+    } else if (product_id && product_id !== 'all') {
+      query = query.eq('product_id', product_id);
+    }
     return query;
-  });
+  };
+
+  if (Array.isArray(product_ids)) {
+    if (product_ids.length === 0) return [];
+    if (product_ids.length <= 150) {
+      return fetchAllRows(() => makeQuery(product_ids));
+    }
+    return fetchAllRowsInChunks(product_ids, (chunk) => makeQuery(chunk));
+  }
+
+  return fetchAllRows(() => makeQuery(null));
 };
 
 export const bulkDispatchStock = async ({ rows, created_by }) => {

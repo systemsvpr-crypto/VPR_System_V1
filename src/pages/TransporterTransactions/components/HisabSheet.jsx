@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import { format } from 'date-fns';
 import { updateHisabRow } from '@/services/transporterService';
 import Pagination from '@/components/ui/pagination';
+import { getPageSizeOptions, resolvePageSize } from '@/lib/pagination';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -323,9 +324,11 @@ const HisabSheet = ({ deliveries, freightRates, subTab, onRowSaved, openAawak, r
     });
   }, [deliveries, subTab]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / itemsPerPage));
-  const startIndex = filtered.length === 0 ? 0 : (currentPage - 1) * itemsPerPage + 1;
-  const endIndex = Math.min(currentPage * itemsPerPage, filtered.length);
+  const pageSizeOptions = getPageSizeOptions(filtered.length, [25, 50, 100, 200]);
+  const effectiveItemsPerPage = resolvePageSize(itemsPerPage, filtered.length, [25, 50, 100, 200]);
+  const totalPages = Math.max(1, Math.ceil(filtered.length / effectiveItemsPerPage));
+  const startIndex = filtered.length === 0 ? 0 : (currentPage - 1) * effectiveItemsPerPage + 1;
+  const endIndex = Math.min(currentPage * effectiveItemsPerPage, filtered.length);
 
   // Keep currentPage valid if items are removed (e.g. marked as paid)
   useEffect(() => {
@@ -335,9 +338,9 @@ const HisabSheet = ({ deliveries, freightRates, subTab, onRowSaved, openAawak, r
   }, [currentPage, totalPages]);
 
   const paginatedDeliveries = useMemo(() => {
-    const start = (currentPage - 1) * itemsPerPage;
-    return filtered.slice(start, start + itemsPerPage);
-  }, [filtered, currentPage, itemsPerPage]);
+    const start = (currentPage - 1) * effectiveItemsPerPage;
+    return filtered.slice(start, start + effectiveItemsPerPage);
+  }, [filtered, currentPage, effectiveItemsPerPage]);
 
   // Quick summary totals for the current subTab
   const summary = useMemo(() => {
@@ -437,14 +440,14 @@ const HisabSheet = ({ deliveries, freightRates, subTab, onRowSaved, openAawak, r
             <div className="flex items-center gap-2 text-xs text-slate-500 shrink-0">
               <span>Show</span>
               <select
-                value={itemsPerPage}
+                value={effectiveItemsPerPage}
                 onChange={(e) => {
                   setItemsPerPage(Number(e.target.value));
                   setCurrentPage(1);
                 }}
                 className="border border-slate-200 rounded px-2 py-1 text-xs bg-white text-slate-700 font-medium outline-none focus:ring-1 focus:ring-primary cursor-pointer"
               >
-                {[25, 50, 100, 200].map(size => (
+                {pageSizeOptions.map(size => (
                   <option key={size} value={size}>{size}</option>
                 ))}
               </select>

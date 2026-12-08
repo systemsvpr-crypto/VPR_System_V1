@@ -1,12 +1,235 @@
-import { supabase } from '../supabase';
+import { supabase, fetchAllRows, fetchAllRowsInChunks, fetchRangeRowsWithCount } from '../supabase';
+
+const enrichPricingGroups = (groups = [], items = [], historyList = []) => {
+  const groupHistoryMap = new Map();
+  for (const h of historyList) {
+    if (!h.group_id) continue;
+    if (!groupHistoryMap.has(h.group_id)) {
+      groupHistoryMap.set(h.group_id, h.created_at || h.updated_at);
+    }
+  }
+
+  const getEffectiveRate = (it) => {
+    if (!it) return null;
+    const appRate = Number(it.approved_rate);
+    if (appRate > 0) return appRate;
+    const r = Number(it.rate);
+    return r > 0 ? r : null;
+  };
+
+  const groupItemsMap = new Map();
+  for (const item of items) {
+    if (item.purchase_indents?.is_void) continue;
+    const effectiveRate = getEffectiveRate(item);
+    if (!effectiveRate) continue;
+
+    const gid = item.group_id || item.purchase_indents?.group_id;
+    if (!gid) continue;
+    if (!groupItemsMap.has(gid)) {
+      groupItemsMap.set(gid, []);
+    }
+    groupItemsMap.get(gid).push(item);
+  }
+
+  return (groups || []).map((g) => {
+    const groupItems = groupItemsMap.get(g.group_id) || [];
+
+    groupItems.sort((a, b) => {
+      const dateA = a.purchase_indents?.indent_date || '';
+      const dateB = b.purchase_indents?.indent_date || '';
+      const dateComp = dateB.localeCompare(dateA);
+      if (dateComp !== 0) return dateComp;
+      const timeA = a.created_at || '';
+      const timeB = b.created_at || '';
+      return timeB.localeCompare(timeA);
+    });
+
+    const distinctPurchases = [];
+    const seenIndentIds = new Set();
+    for (const it of groupItems) {
+      const indentId = it.purchase_indents?.indent_id;
+      if (indentId && !seenIndentIds.has(indentId)) {
+        seenIndentIds.add(indentId);
+        distinctPurchases.push(it);
+      }
+    }
+
+    const currentPurchase = distinctPurchases[0] || null;
+    const lastPurchase = distinctPurchases[1] || null;
+
+    const currentPurchaseRate = getEffectiveRate(currentPurchase);
+    const lastPurchaseRate = getEffectiveRate(lastPurchase);
+    const currentPurchaseDate = currentPurchase?.purchase_indents?.indent_date || null;
+    const lastPurchaseDate = lastPurchase?.purchase_indents?.indent_date || g.last_purchase || null;
+
+    const rateChangedOn = lastPurchaseDate ? (currentPurchaseDate || lastPurchaseDate) : null;
+    const hasAnyConfiguredRates = Boolean(
+      g.rank_rates &&
+      typeof g.rank_rates === 'object' &&
+      Object.values(g.rank_rates).some(v => v !== null && v !== undefined && String(v).trim() !== '')
+    );
+    const abcUpdatedOn = groupHistoryMap.get(g.group_id) || (hasAnyConfiguredRates ? g.created_at : null);
+
+    const hasRateChanged =
+      currentPurchaseRate !== null &&
+      lastPurchaseRate !== null &&
+      Number(currentPurchaseRate) !== Number(lastPurchaseRate);
+
+    let needsReview = false;
+    if (hasRateChanged) {
+      if (!hasAnyConfiguredRates || !abcUpdatedOn) {
+        needsReview = true;
+      } else if (rateChangedOn) {
+        const rateChangedTime = new Date(rateChangedOn).getTime();
+        const abcUpdatedTime = new Date(abcUpdatedOn).getTime();
+        if (abcUpdatedTime < rateChangedTime) {
+          needsReview = true;
+        }
+      }
+    }
+
+    return {
+      ...g,
+      current_purchase_rate: currentPurchaseRate,
+      current_purchase_date: currentPurchaseDate,
+      last_purchase_rate: lastPurchaseRate,
+      last_purchase_date: lastPurchaseDate,
+      rate_changed_on: rateChangedOn,
+      abc_updated_on: abcUpdatedOn,
+      has_rate_changed: hasRateChanged,
+      needs_review: needsReview,
+    };
+  });
+};
+
+const fetchDetailsForGroupIds = async (groupIds) => {
+  if (!groupIds || groupIds.length === 0) return { items: [], historyList: [] };
+
+  const indentSelect = `
+    group_id,
+    rate,
+    approved_rate,
+    created_at,
+    purchase_indents!inner (
+      indent_id,
+      indent_date,
+      is_void,
+      group_id
+    )
+  `;
+
+  const [items, historyList] = await Promise.all([
+    groupIds.length <= 150
+      ? fetchAllRows(() => supabase.from('purchase_indent_items').select(indentSelect).in('group_id', groupIds).order('created_at', { ascending: false }))
+      : fetchAllRowsInChunks(groupIds, (chunk) => supabase.from('purchase_indent_items').select(indentSelect).in('group_id', chunk).order('created_at', { ascending: false })),
+    groupIds.length <= 150
+      ? fetchAllRows(() => supabase.from('product_group_history').select('group_id, created_at, updated_at').in('group_id', groupIds).order('created_at', { ascending: false }))
+      : fetchAllRowsInChunks(groupIds, (chunk) => supabase.from('product_group_history').select('group_id, created_at, updated_at').in('group_id', chunk).order('created_at', { ascending: false })),
+  ]);
+  return { items: items || [], historyList: historyList || [] };
+};
+
+export const getPricingGroupsPage = async ({
+  page = 1,
+  pageSize = 100,
+  search = '',
+  activeTab = 'all',
+  rateFilter = 'all',
+  ranks = [],
+} = {}) => {
+  const from = (Math.max(1, page) - 1) * pageSize;
+  const to = from + pageSize - 1;
+  const cleanSearch = (search || '').trim();
+
+  const buildGroupsQuery = (withUserJoin = true) => {
+    const selectStr = withUserJoin
+      ? `group_id, group_name, created_at, created_by, second_last_purchase, last_purchase, rank_rates, created_by_user:created_by(user_id, full_name, username)`
+      : '*';
+    let q = supabase.from('product_groups').select(selectStr, { count: 'exact' }).order('group_name', { ascending: true });
+    if (cleanSearch) q = q.ilike('group_name', `%${cleanSearch}%`);
+    return q;
+  };
+
+  if (activeTab === 'all' && rateFilter === 'all') {
+    let groupsRes;
+    try {
+      groupsRes = await fetchRangeRowsWithCount(() => buildGroupsQuery(true), from, to);
+    } catch {
+      groupsRes = await fetchRangeRowsWithCount(() => buildGroupsQuery(false), from, to);
+    }
+    const groups = groupsRes.data || [];
+    const groupIds = groups.map((g) => g.group_id).filter(Boolean);
+    const { items, historyList } = await fetchDetailsForGroupIds(groupIds);
+    return {
+      data: enrichPricingGroups(groups, items, historyList),
+      total: groupsRes.count || 0,
+    };
+  }
+
+  // Filtered by needs_review or rateFilter: fetch matching groups, enrich, filter, and slice
+  let groups;
+  try {
+    groups = await fetchAllRows(() => buildGroupsQuery(true));
+  } catch {
+    groups = await fetchAllRows(() => buildGroupsQuery(false));
+  }
+  const groupIds = (groups || []).map((g) => g.group_id).filter(Boolean);
+  const { items, historyList } = await fetchDetailsForGroupIds(groupIds);
+  let enriched = enrichPricingGroups(groups || [], items, historyList);
+
+  if (activeTab === 'needs_review') {
+    enriched = enriched.filter((g) => {
+      const hasRateChanged =
+        g.last_purchase_rate !== null &&
+        g.last_purchase_rate !== undefined &&
+        g.current_purchase_rate !== null &&
+        g.current_purchase_rate !== undefined &&
+        Number(g.current_purchase_rate) !== Number(g.last_purchase_rate);
+      if (!hasRateChanged) return false;
+
+      const hasAllRankRates = ranks.length > 0 && ranks.every((r) => {
+        const val = g.rank_rates?.[r.rank_name] ?? (
+          r.rank_name === 'A' ? g.a_rate :
+            r.rank_name === 'B' ? g.b_rate :
+              r.rank_name === 'C' ? g.c_rate : null
+        );
+        return val !== null && val !== undefined && String(val).trim() !== '';
+      });
+      if (!hasAllRankRates || !g.abc_updated_on) return true;
+      if (g.rate_changed_on) {
+        return new Date(g.abc_updated_on).getTime() < new Date(g.rate_changed_on).getTime();
+      }
+      return false;
+    });
+  } else if (rateFilter !== 'all') {
+    enriched = enriched.filter((g) => {
+      const hasAnyRate = ranks.length > 0
+        ? ranks.some((r) => {
+          const val = g.rank_rates?.[r.rank_name] ?? (
+            r.rank_name === 'A' ? g.a_rate :
+              r.rank_name === 'B' ? g.b_rate :
+                r.rank_name === 'C' ? g.c_rate : null
+          );
+          return val !== null && val !== undefined && String(val).trim() !== '';
+        })
+        : Boolean(g.rank_rates && Object.values(g.rank_rates).some(v => v !== null && v !== undefined && String(v).trim() !== ''));
+      return rateFilter === 'configured' ? hasAnyRate : !hasAnyRate;
+    });
+  }
+
+  return {
+    data: enriched.slice(from, to + 1),
+    total: enriched.length,
+  };
+};
 
 /**
  * Fetch all product groups with pricing information
  */
 export const getAllPricingGroups = async () => {
   try {
-    const [groupsRes, indentItemsRes, historyRes] = await Promise.all([
-      supabase
+    const [groups, items, historyList] = await Promise.all([
+      fetchAllRows(() => supabase
         .from('product_groups')
         .select(`
           group_id,
@@ -18,8 +241,10 @@ export const getAllPricingGroups = async () => {
           rank_rates,
           created_by_user:created_by(user_id, full_name, username)
         `)
-        .order('group_name', { ascending: true }),
-      supabase
+        .order('group_name', { ascending: true })).catch(() =>
+        fetchAllRows(() => supabase.from('product_groups').select('*').order('group_name', { ascending: true }))
+      ),
+      fetchAllRows(() => supabase
         .from('purchase_indent_items')
         .select(`
           group_id,
@@ -33,134 +258,14 @@ export const getAllPricingGroups = async () => {
             group_id
           )
         `)
-        .order('created_at', { ascending: false }),
-      supabase
+        .order('created_at', { ascending: false })),
+      fetchAllRows(() => supabase
         .from('product_group_history')
         .select('group_id, created_at, updated_at')
-        .order('created_at', { ascending: false })
+        .order('created_at', { ascending: false })),
     ]);
 
-    let groups = groupsRes?.data;
-    if (groupsRes?.error) {
-      // Fallback without join in case users relation is restricted
-      const fallback = await supabase
-        .from('product_groups')
-        .select('*')
-        .order('group_name', { ascending: true });
-      if (fallback.error) throw fallback.error;
-      groups = fallback.data || [];
-    }
-
-    const items = indentItemsRes?.data || [];
-    const historyList = historyRes?.data || [];
-
-    // Map history to get the latest update timestamp per group
-    const groupHistoryMap = new Map();
-    for (const h of historyList) {
-      if (!h.group_id) continue;
-      if (!groupHistoryMap.has(h.group_id)) {
-        groupHistoryMap.set(h.group_id, h.created_at || h.updated_at);
-      }
-    }
-
-    // Helper to get effective rate from an indent item
-    const getEffectiveRate = (it) => {
-      if (!it) return null;
-      const appRate = Number(it.approved_rate);
-      if (appRate > 0) return appRate;
-      const r = Number(it.rate);
-      return r > 0 ? r : null;
-    };
-
-    // Map valid items by group_id
-    const groupItemsMap = new Map();
-    for (const item of items) {
-      if (item.purchase_indents?.is_void) continue;
-      const effectiveRate = getEffectiveRate(item);
-      if (!effectiveRate) continue;
-
-      const gid = item.group_id || item.purchase_indents?.group_id;
-      if (!gid) continue;
-      if (!groupItemsMap.has(gid)) {
-        groupItemsMap.set(gid, []);
-      }
-      groupItemsMap.get(gid).push(item);
-    }
-
-    // Process each group to compute rates and timestamps
-    return (groups || []).map((g) => {
-      const groupItems = groupItemsMap.get(g.group_id) || [];
-
-      // Sort by indent_date desc, created_at desc
-      groupItems.sort((a, b) => {
-        const dateA = a.purchase_indents?.indent_date || '';
-        const dateB = b.purchase_indents?.indent_date || '';
-        const dateComp = dateB.localeCompare(dateA);
-        if (dateComp !== 0) return dateComp;
-        const timeA = a.created_at || '';
-        const timeB = b.created_at || '';
-        return timeB.localeCompare(timeA);
-      });
-
-      // Filter distinct purchase indents
-      const distinctPurchases = [];
-      const seenIndentIds = new Set();
-      for (const it of groupItems) {
-        const indentId = it.purchase_indents?.indent_id;
-        if (indentId && !seenIndentIds.has(indentId)) {
-          seenIndentIds.add(indentId);
-          distinctPurchases.push(it);
-        }
-      }
-
-      // Latest purchase from pipeline is Current Purchase, preceding is Last Purchase
-      const currentPurchase = distinctPurchases[0] || null;
-      const lastPurchase = distinctPurchases[1] || null;
-
-      const currentPurchaseRate = getEffectiveRate(currentPurchase);
-      const lastPurchaseRate = getEffectiveRate(lastPurchase);
-      const currentPurchaseDate = currentPurchase?.purchase_indents?.indent_date || null;
-      const lastPurchaseDate = lastPurchase?.purchase_indents?.indent_date || g.last_purchase || null;
-
-      // Only show "Rate Changed On" if there is an actual last purchase date
-      const rateChangedOn = lastPurchaseDate ? (currentPurchaseDate || lastPurchaseDate) : null;
-      const hasAnyConfiguredRates = Boolean(
-        g.rank_rates &&
-        typeof g.rank_rates === 'object' &&
-        Object.values(g.rank_rates).some(v => v !== null && v !== undefined && String(v).trim() !== '')
-      );
-      const abcUpdatedOn = groupHistoryMap.get(g.group_id) || (hasAnyConfiguredRates ? g.created_at : null);
-
-      const hasRateChanged =
-        currentPurchaseRate !== null &&
-        lastPurchaseRate !== null &&
-        Number(currentPurchaseRate) !== Number(lastPurchaseRate);
-
-      let needsReview = false;
-      if (hasRateChanged) {
-        if (!hasAnyConfiguredRates || !abcUpdatedOn) {
-          needsReview = true;
-        } else if (rateChangedOn) {
-          const rateChangedTime = new Date(rateChangedOn).getTime();
-          const abcUpdatedTime = new Date(abcUpdatedOn).getTime();
-          if (abcUpdatedTime < rateChangedTime) {
-            needsReview = true;
-          }
-        }
-      }
-
-      return {
-        ...g,
-        current_purchase_rate: currentPurchaseRate,
-        current_purchase_date: currentPurchaseDate,
-        last_purchase_rate: lastPurchaseRate,
-        last_purchase_date: lastPurchaseDate,
-        rate_changed_on: rateChangedOn,
-        abc_updated_on: abcUpdatedOn,
-        has_rate_changed: hasRateChanged,
-        needs_review: needsReview,
-      };
-    });
+    return enrichPricingGroups(groups, items, historyList);
   } catch (error) {
     console.error('Error fetching pricing groups:', error);
     throw error;

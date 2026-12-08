@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Dropdown } from '@/components/ui/dropdown';
 import { DatePicker } from '@/components/ui/date-picker';
 import { sanitizeQtyInput } from '@/lib/qty';
-import { saveDispatchPlan } from '../../../services/salesService';
+import { saveDispatchPlan, calcKgLineAmount } from '../../../services/salesService';
 import { getStockBalance } from '../../../services/stockService';
 
 const UNIT_OPTIONS = [{ value: 'bag', label: 'BAG' }, { value: 'kg', label: 'KG' }];
@@ -66,10 +66,8 @@ const EditDispatchPlanModal = ({ isOpen, onClose, plan, godowns = [], user, onSu
   }, [godowns, plan]);
 
   const totalAmount = useMemo(() => {
-    const q = parseFloat(quantity) || 0;
-    const p = parseFloat(unitPrice) || 0;
-    return q * p;
-  }, [quantity, unitPrice]);
+    return calcKgLineAmount(unitPrice, quantity, plan?.sales_order_items?.products);
+  }, [quantity, unitPrice, plan]);
 
   const handleSubmit = async (e) => {
     e?.preventDefault();
@@ -232,7 +230,7 @@ const EditDispatchPlanModal = ({ isOpen, onClose, plan, godowns = [], user, onSu
             {/* Unit Price and Total */}
             <div className="grid grid-cols-2 gap-3 pt-1">
               <div className="space-y-1">
-                <label className="font-semibold text-slate-700">Unit Price (₹)</label>
+                <label className="font-semibold text-slate-700">Unit Price (₹/KG)</label>
                 <Input
                   type="text"
                   inputMode="decimal"

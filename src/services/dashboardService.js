@@ -1,4 +1,4 @@
-import { supabase, fetchAllRows, fetchAllRowsWithCount } from '../supabase';
+import { supabase, fetchAllRows, fetchAllRowsWithCount, fetchAllRowsInChunks, fetchRangeRowsWithCount } from '../supabase';
 
 export const getAllGodowns = async () => {
   const { data, error } = await supabase
@@ -164,16 +164,16 @@ export const getDashboardData = async (date, signal, options = {}) => {
 
   const todayStr = new Date().toISOString().split('T')[0];
 
-  let productsQuery = supabase
-    .from('products')
-    .select('*', { count: 'exact' })
-    .order('name', { ascending: true });
-
-  if (search) {
-    productsQuery = productsQuery.ilike('name', `%${search}%`);
-  } else if (!all) {
-    productsQuery = productsQuery.range((page - 1) * pageSize, page * pageSize - 1);
-  }
+  const buildProductsQuery = () => {
+    let q = supabase
+      .from('products')
+      .select('*', { count: 'exact' })
+      .order('name', { ascending: true });
+    if (search) {
+      q = q.ilike('name', `%${search}%`);
+    }
+    return q;
+  };
 
   // `allBalances` (everything up to the day before the report date) and what
   // used to be a separate `currentBalances` query (everything up to today)
@@ -183,53 +183,54 @@ export const getDashboardData = async (date, signal, options = {}) => {
   // and splitting it client-side by txn_date halves that transfer/scan cost.
   const balanceCutoffStr = prevDateStr > todayStr ? prevDateStr : todayStr;
 
-  // Builds the 4 transaction queries, optionally scoped to a specific list of
-  // product_ids. When exporting "all" with no search, every product is
-  // included anyway, so scoping by product_id is a no-op that only bloats the
-  // query string — passing `null` skips it entirely, which also means these
-  // queries don't need to wait on the products query to know which IDs to
-  // filter by, so they can be fired in the SAME round trip (see below)
-  // instead of a second one after products resolves.
-  // Each query is wrapped in fetchAllRows so it pages past Supabase's
-  // default 1000-row-per-request cap instead of silently truncating once the
-  // ledger (or a single day's worth of postings) grows past that — see
-  // fetchAllRows in ../supabase for why. fetchAllRows resolves straight to
-  // the row array (no {data,error} wrapper), which is why the callers below
-  // read these results directly rather than via `.data`.
+  const runScopedTxnQuery = (productIds, makeQuery) => {
+    if (!productIds) {
+      return fetchAllRows(() => makeQuery(null).abortSignal(signal));
+    }
+    if (productIds.length <= 150) {
+      return fetchAllRows(() => makeQuery(productIds).abortSignal(signal));
+    }
+    return fetchAllRowsInChunks(productIds, (chunk) => makeQuery(chunk).abortSignal(signal));
+  };
+
   const buildTxnQueries = (productIds) => {
-    const scoped = (q) => (productIds ? q.in('product_id', productIds) : q);
+    const scope = (q, ids) => (ids ? q.in('product_id', ids) : q);
     return [
-      fetchAllRows(() => scoped(
+      runScopedTxnQuery(productIds, (ids) => scope(
         supabase
           .from('transactions')
           .select('product_id, godown_id, qty, txn_type, txn_date')
           .eq('is_void', false)
-          .lte('txn_date', balanceCutoffStr)
-      ).abortSignal(signal)),
-      fetchAllRows(() => scoped(
+          .lte('txn_date', balanceCutoffStr),
+        ids,
+      )),
+      runScopedTxnQuery(productIds, (ids) => scope(
         supabase
           .from('transactions')
           .select('product_id, godown_id, qty')
           .eq('is_void', false)
           .eq('txn_date', date)
-          .in('txn_type', ['IN_FACTORY', 'PRODUCTION_IN', 'TRANSFER_IN', 'ADJUSTMENT_IN', 'PURCHASE_IN'])
-      ).abortSignal(signal)),
-      fetchAllRows(() => scoped(
+          .in('txn_type', ['IN_FACTORY', 'PRODUCTION_IN', 'TRANSFER_IN', 'ADJUSTMENT_IN', 'PURCHASE_IN']),
+        ids,
+      )),
+      runScopedTxnQuery(productIds, (ids) => scope(
         supabase
           .from('transactions')
           .select('product_id, godown_id, qty')
           .eq('is_void', false)
           .eq('txn_date', date)
-          .in('txn_type', ['OUT_GODOWN', 'TRANSFER_OUT', 'ADJUSTMENT_OUT'])
-      ).abortSignal(signal)),
-      fetchAllRows(() => scoped(
+          .in('txn_type', ['OUT_GODOWN', 'TRANSFER_OUT', 'ADJUSTMENT_OUT']),
+        ids,
+      )),
+      runScopedTxnQuery(productIds, (ids) => scope(
         supabase
           .from('transactions')
           .select('product_id, godown_id, qty')
           .eq('is_void', false)
           .eq('txn_date', date)
-          .eq('txn_type', 'OPEN_STOCK')
-      ).abortSignal(signal)),
+          .eq('txn_type', 'OPEN_STOCK'),
+        ids,
+      )),
     ];
   };
 
@@ -239,13 +240,9 @@ export const getDashboardData = async (date, signal, options = {}) => {
     // Export path: nothing downstream needs to wait on the product list, so
     // fire every query in one concurrent wave — cuts a full network
     // round-trip versus fetching products first, then transactions.
-    // No `.range()` was applied to productsQuery above (this is the "all"
-    // export path), so it must page past the 1000-row cap itself too, or a
-    // catalog that grows past 1000 products silently loses rows off the end
-    // of every full export.
     const [godownsRes, productsRes, balancesRes, stockInsRes, stockOutsRes, openingRes] = await Promise.all([
       getAllGodowns(),
-      fetchAllRowsWithCount(() => productsQuery),
+      fetchAllRowsWithCount(buildProductsQuery),
       ...buildTxnQueries(null),
     ]);
     godowns = godownsRes;
@@ -256,21 +253,21 @@ export const getDashboardData = async (date, signal, options = {}) => {
     allStockOuts = stockOutsRes;
     openingStocks = openingRes;
   } else {
-    // Paginated / searched dashboard view — the transaction queries must be
-    // scoped to this page's exact product_id list, which isn't known until
-    // the products query resolves, so this stays two sequential round trips.
-    // A search has no `.range()` on productsQuery (it's meant to return every
-    // match, not one page of them), so it needs the same full-fetch pagination
-    // as the export path above; a plain (unsearched) page listing already has
-    // its own `.range()` and stays a single bounded fetch.
-    const productsPromise = search ? fetchAllRowsWithCount(() => productsQuery) : productsQuery;
+    // Paginated view (with or without search) — fetch only the requested page
+    // slice (chunked automatically if pageSize > 1000) and scope transaction
+    // queries to just those product IDs.
+    const from = (Math.max(1, page) - 1) * pageSize;
+    const to = from + pageSize - 1;
+    const productsPromise = all
+      ? fetchAllRowsWithCount(buildProductsQuery)
+      : fetchRangeRowsWithCount(buildProductsQuery, from, to);
     const [godownsRes, productsRes] = await Promise.all([getAllGodowns(), productsPromise]);
     godowns = godownsRes;
     products = productsRes.data;
     count = productsRes.count;
 
     if (!products || products.length === 0) {
-      return { data: [], hasMore: false, total: 0 };
+      return { data: [], hasMore: false, total: count || 0 };
     }
 
     const productIds = products.map(p => p.product_id);

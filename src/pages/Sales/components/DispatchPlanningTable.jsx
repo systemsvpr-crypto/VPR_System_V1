@@ -9,7 +9,7 @@ import { format, differenceInCalendarDays } from 'date-fns';
 import toast from 'react-hot-toast';
 import {
   getAllOrderItemsForDispatch, getAllDispatchPlans, saveDispatchPlan,
-  convertQtyToMasterUnit, convertQtyFromMasterUnit, deleteOrderItemsBulk, deleteDispatchPlansBulk,
+  convertQtyToMasterUnit, convertQtyFromMasterUnit, calcKgLineAmount, deleteOrderItemsBulk, deleteDispatchPlansBulk,
   cancelPendingQty, generateNextDispatchNumbers,
 } from '../../../services/salesService';
 import { getAllProductStock } from '../../../services/masterService';
@@ -26,6 +26,7 @@ import EditOrderItemModal from './EditOrderItemModal';
 import EditDispatchPlanModal from './EditDispatchPlanModal';
 import DispatchSlipModal from './DispatchSlipModal';
 import { useConfirm } from '@/hooks/useConfirm';
+import { getPageSizeOptions, resolvePageSize } from '@/lib/pagination';
 
 const PAGE_SIZE_OPTIONS = [50, 100, 200];
 const HISTORY_PAGE_SIZE_OPTIONS = [50, 100, 200];
@@ -102,6 +103,7 @@ const buildProductNoMap = (rawItems) => {
 const DispatchPlanningTable = ({ godowns, searchTerm, dispatchFilter, onSearchChange, onFilterChange, onSave, user, products, customers, ranks = [], productGroups = [], onImportProducts, onImportCustomers }) => {
   const confirm = useConfirm();
   const canDelete = canEditOrDelete(user);
+  const isPendingView = dispatchFilter === 'pending';
 
   const [items, setItems]                   = useState([]);
   const [historyPlans, setHistoryPlans]     = useState([]);
@@ -310,19 +312,22 @@ const DispatchPlanningTable = ({ godowns, searchTerm, dispatchFilter, onSearchCh
     };
   }, [historyPlans]);
 
-  useEffect(() => { loadItems(); }, []);
+  useEffect(() => { loadItems(); }, [isPendingView]);
 
   const loadItems = async () => {
     setLoading(true);
     try {
-      const [data, stock, plans] = await Promise.all([
-        getAllOrderItemsForDispatch(),
-        getAllProductStock().catch(() => []),
-        getAllDispatchPlans().catch(() => []),
-      ]);
-      setItems(data);
-      setStockRows(stock || []);
-      setHistoryPlans(plans || []);
+      if (isPendingView) {
+        const [data, stock] = await Promise.all([
+          getAllOrderItemsForDispatch(),
+          getAllProductStock().catch(() => []),
+        ]);
+        setItems(data);
+        setStockRows(stock || []);
+      } else {
+        const plans = await getAllDispatchPlans().catch(() => []);
+        setHistoryPlans(plans || []);
+      }
     } catch {
       toast.error('Failed to load dispatch items');
     }
@@ -427,8 +432,6 @@ const DispatchPlanningTable = ({ godowns, searchTerm, dispatchFilter, onSearchCh
       .filter(item => item.remaining > 0); // Pending stays in this list until fully planned
   }, [withQty, searchTerm]);
 
-  const isPendingView = dispatchFilter === 'pending';
-
   /* ── History rows: flattened dispatch plans, one row per plan ── */
   const historyRows = useMemo(() => {
     const term = searchTerm?.toLowerCase() || '';
@@ -452,10 +455,9 @@ const DispatchPlanningTable = ({ godowns, searchTerm, dispatchFilter, onSearchCh
         );
       })
       .map(p => {
-        // quantity is the master-unit dispatch amount (unchanged meaning
-        // from before this feature) — unit_price is per master unit, so
-        // money math has to be based on it, not on converted_value (which
-        // is just a record of the raw as-typed figure, possibly in Kg).
+        // quantity is the master-unit dispatch amount (drives stock/pending math);
+        // unit_price is per KG, so totalAmount multiplies by the KG weight
+        // (using converted_value directly when convert_unit === 'kg').
         const dispatchQty = Number(p.quantity || 0);
         const convertedQty = Number(p.converted_value ?? dispatchQty);
         return {
@@ -477,7 +479,7 @@ const DispatchPlanningTable = ({ godowns, searchTerm, dispatchFilter, onSearchCh
           masterUnit: p.sales_order_items?.products?.unit || '—',
           godownName: p.sales_order_items?.godowns?.name || '—',
           unitPrice: Number(p.unit_price || 0),
-          totalAmount: Number(p.unit_price || 0) * dispatchQty,
+          totalAmount: calcKgLineAmount(p.unit_price, dispatchQty, p.sales_order_items?.products, p.convert_unit, p.converted_value),
           status: p.dispatch_status,
         };
       })
@@ -524,30 +526,23 @@ const DispatchPlanningTable = ({ godowns, searchTerm, dispatchFilter, onSearchCh
   useEffect(() => { setCurrentPage(1); }, [searchTerm, dispatchFilter, productFilter, stockStatusFilter, pendingCustomerFilter, sortBy, pageSize, historyPageSize, historyOrderFilter, historyGodownFilter, historyCustomerFilter, historyProductFilter]);
 
   const currentDataset = isPendingView ? dashboardItems : historyRows;
-  const activePageSize = isPendingView ? pageSize : historyPageSize;
+  const activeBaseOptions = isPendingView ? PAGE_SIZE_OPTIONS : HISTORY_PAGE_SIZE_OPTIONS;
+  const activePageSizeOptions = getPageSizeOptions(currentDataset.length, activeBaseOptions);
+  const activePageSize = resolvePageSize(isPendingView ? pageSize : historyPageSize, currentDataset.length, activeBaseOptions);
   const totalPages   = Math.max(1, Math.ceil(currentDataset.length / activePageSize));
-  // DataTable is memoized and only re-renders when the `data` array's item
-  // references change (it deliberately ignores renderRow/renderCard, since
-  // those are recreated every render regardless). Our renderRow reads
-  // `selectedForDispatch` (checkbox checked state + disabled state of the
-  // Qty/Date/Godown inputs) which lives outside `item` — so without baking
-  // it into the item objects here, toggling a checkbox wouldn't change any
-  // object reference in `data`, the memo would see "nothing changed", and
-  // the checkbox/row (and the header's "select all" box) would never
-  // visually update.
   const currentItems = useMemo(() => {
-    const start = (currentPage - 1) * pageSize;
-    return dashboardItems.slice(start, start + pageSize)
+    const start = (currentPage - 1) * activePageSize;
+    return dashboardItems.slice(start, start + activePageSize)
       .map(item => ({
         ...item,
         _selected: selectedForDispatch.has(item.item_id),
         _draftVersion: dispatchDraft[item.item_id] || null,
       }));
-  }, [dashboardItems, currentPage, pageSize, selectedForDispatch, dispatchDraft]);
+  }, [dashboardItems, currentPage, activePageSize, selectedForDispatch, dispatchDraft]);
   const currentHistoryRows = useMemo(() => {
-    const start = (currentPage - 1) * historyPageSize;
-    return historyRows.slice(start, start + historyPageSize);
-  }, [historyRows, currentPage, historyPageSize]);
+    const start = (currentPage - 1) * activePageSize;
+    return historyRows.slice(start, start + activePageSize);
+  }, [historyRows, currentPage, activePageSize]);
 
   /* ── inline dispatch: select / draft / save ───────────── */
   // Display-only rounding for the live Bag<->Kg conversion preview (2
@@ -962,7 +957,7 @@ const DispatchPlanningTable = ({ godowns, searchTerm, dispatchFilter, onSearchCh
                         <div className="flex items-center gap-1 text-slate-600">
                           <span className="text-slate-400">Total:</span>
                           <span className="font-bold text-slate-900">
-                            ₹{(Number(item.unit_price) * Number(item.effectiveQty || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                            ₹{calcKgLineAmount(item.unit_price, item.effectiveQty, item.products, Number(item.cancelled_quantity || 0) === 0 ? item.Selected_Unit : null, item.sales_qty).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                           </span>
                         </div>
                       ) : null}
@@ -1749,7 +1744,7 @@ const DispatchPlanningTable = ({ godowns, searchTerm, dispatchFilter, onSearchCh
                     {item.unit_price ? `₹${Number(item.unit_price).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '—'}
                   </td>
                   <td className="px-4 py-3 text-center font-semibold text-slate-800 tabular-nums whitespace-nowrap">
-                    {item.unit_price ? `₹${(Number(item.unit_price) * Number(item.effectiveQty || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '—'}
+                    {item.unit_price ? `₹${calcKgLineAmount(item.unit_price, item.effectiveQty, item.products, Number(item.cancelled_quantity || 0) === 0 ? item.Selected_Unit : null, item.sales_qty).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '—'}
                   </td>
                   <td className="px-4 py-3 text-center whitespace-nowrap"><OrderTypeBadge processType={item.sales_orders?.process_type} /></td>
                   <td className="px-4 py-3 text-center text-slate-500 whitespace-nowrap">{item.productNo}</td>
@@ -1879,7 +1874,7 @@ const DispatchPlanningTable = ({ godowns, searchTerm, dispatchFilter, onSearchCh
           <div className="shrink-0 px-4 py-2.5 border-t border-royal-600/25 bg-blue-50 flex flex-col sm:flex-row items-center justify-between gap-4 rounded-b-xl">
             <div className="flex items-center gap-2">
               <select
-                value={isPendingView ? pageSize : historyPageSize}
+                value={activePageSize}
                 onChange={(e) => {
                   const val = Number(e.target.value);
                   if (isPendingView) {
@@ -1891,17 +1886,17 @@ const DispatchPlanningTable = ({ godowns, searchTerm, dispatchFilter, onSearchCh
                 }}
                 className="ring-1 ring-royal-600/25 rounded-xl px-2 py-1 focus:outline-none focus:ring-2 focus:ring-royal-500/30 bg-white font-medium text-xs md:text-sm"
               >
-                {(isPendingView ? PAGE_SIZE_OPTIONS : HISTORY_PAGE_SIZE_OPTIONS).map((val) => (
+                {activePageSizeOptions.map((val) => (
                   <option key={val} value={val}>{val}</option>
                 ))}
               </select>
               <span className="text-[10px] md:text-sm text-slate-600 whitespace-nowrap font-medium hidden sm:inline">
                 {currentDataset.length > 0
-                  ? ((currentPage - 1) * (isPendingView ? pageSize : historyPageSize)) + 1
+                  ? ((currentPage - 1) * activePageSize) + 1
                   : 0}
                 -
                 {Math.min(
-                  currentPage * (isPendingView ? pageSize : historyPageSize),
+                  currentPage * activePageSize,
                   currentDataset.length
                 )}{' '}
                 of {currentDataset.length}

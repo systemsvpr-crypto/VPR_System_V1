@@ -1,15 +1,16 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Search, Package, Warehouse, Users, Building2, Truck, FolderTree, Plus, FileSpreadsheet, Award, PackagePlus, X, Download, Receipt } from 'lucide-react';
 import { format } from 'date-fns';
 import toast from 'react-hot-toast';
 import useAuthStore from '../../store/authStore';
-import { getAllGodowns, getAllProducts, getAllProductStock, toggleGodownStatus, deleteGodown } from '../../services/masterService';
-import { getAllCustomers, bulkImportCustomers } from '../../services/customerService';
-import { getAllVendors, bulkImportVendors } from '../../services/vendorService';
-import { getAllTransporters, bulkImportTransporters, getFreightRates, deleteFreightRate } from '../../services/transporterService';
-import { getAllGroups, deleteGroup } from '../../services/productGroupingService';
-import { getAllRanks, deleteRank } from '../../services/rankService';
+import { getAllGodowns, getAllProducts, getProductsPage, getGodownsPage, toggleGodownStatus, deleteGodown } from '../../services/masterService';
+import { getCustomersPage, bulkImportCustomers } from '../../services/customerService';
+import { getVendorsPage, bulkImportVendors } from '../../services/vendorService';
+import { getTransportersPage, bulkImportTransporters, getFreightRatesPage, deleteFreightRate } from '../../services/transporterService';
+import { getGroupDropdownOptions, getGroupsPage, deleteGroup } from '../../services/productGroupingService';
+import { getAllRanks, getRanksPage, deleteRank } from '../../services/rankService';
+import { resolvePageSize } from '@/lib/pagination';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/Select';
@@ -94,16 +95,28 @@ const Master = () => {
   const confirm = useConfirm();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = searchParams.get('tab') || 'products';
-  const setActiveTab = (tab) => setSearchParams({ tab });
+  const setActiveTab = (tab) => {
+    setSearchTerm('');
+    setDebouncedSearch('');
+    setCurrentPage(1);
+    setTotalItems(0);
+    setSearchParams({ tab });
+  };
   const [products, setProducts] = useState([]);
   const [godowns, setGodowns] = useState([]);
+  const [filterGodowns, setFilterGodowns] = useState([]);
   const [allStock, setAllStock] = useState([]);
+  const [productCountByGodown, setProductCountByGodown] = useState({});
   const [customers, setCustomers] = useState([]);
   const [vendors, setVendors] = useState([]);
   const [transporters, setTransporters] = useState([]);
   const [groups, setGroups] = useState([]);
+  const [filterGroups, setFilterGroups] = useState([]);
   const [ranks, setRanks] = useState([]);
+  const [filterRanks, setFilterRanks] = useState([]);
   const [freightRates, setFreightRates] = useState([]);
+  const [totalItems, setTotalItems] = useState(0);
+  const [importAllProducts, setImportAllProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [productModalOpen, setProductModalOpen] = useState(false);
   const [godownModalOpen, setGodownModalOpen] = useState(false);
@@ -125,6 +138,7 @@ const Master = () => {
   const [editingGodown, setEditingGodown] = useState(null);
   const [editingFreightRate, setEditingFreightRate] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [godownFilter, setGodownFilter] = useState('all');
   const [transporterFilter, setTransporterFilter] = useState('all');
   const [groupingFilter, setGroupingFilter] = useState('all');
@@ -132,6 +146,10 @@ const Master = () => {
   const [customerRankFilter, setCustomerRankFilter] = useState('all');
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(50);
+  const fetchSeqRef = useRef(0);
+  const filterGodownsRef = useRef([]);
+  const filterGroupsRef = useRef([]);
+  const filterRanksRef = useRef([]);
 
   const isAdminUser = user?.role === 'SUPER ADMIN' || user?.role?.toUpperCase().includes('ADMIN') || user?.Admin === 'Yes';
 
@@ -143,290 +161,40 @@ const Master = () => {
   }, [user, isAdminUser]);
 
   const ownGodowns = useMemo(() => (
-    godowns.filter(g => (g.godown_type || 'Own') === 'Own')
-  ), [godowns]);
+    filterGodowns.filter(g => (g.godown_type || 'Own') === 'Own')
+  ), [filterGodowns]);
 
   const transporterGodowns = useMemo(() => (
-    godowns.filter(g => g.godown_type === 'Transporter')
-  ), [godowns]);
+    filterGodowns.filter(g => g.godown_type === 'Transporter')
+  ), [filterGodowns]);
 
-  // group_id -> group_name, straight from product_groups — the Products
-  // table's Grouping column and filter both read the actual stored group a
-  // product is linked to, not a re-derived Brand+Category string (the two
-  // can drift apart once a group's name is edited, or casing gets
-  // normalized on save).
   const groupNameMap = useMemo(() => {
     const map = {};
-    groups.forEach(g => { map[g.group_id] = g.group_name; });
+    filterGroups.forEach(g => { map[g.group_id] = g.group_name; });
     return map;
-  }, [groups]);
+  }, [filterGroups]);
 
-  // Groupings actually in use by at least one product, for the Grouping
-  // filter dropdown — sorted alphabetically, products with no group_id yet
-  // excluded since "no grouping" isn't a useful filter option.
-  const productGroupings = useMemo(() => {
-    const seen = new Map();
-    products.forEach(p => {
-      const name = p.group_id && groupNameMap[p.group_id];
-      if (name && !seen.has(p.group_id)) seen.set(p.group_id, name);
-    });
-    return [...seen.entries()]
-      .map(([id, name]) => ({ id, name }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [products, groupNameMap]);
+  const productGroupings = useMemo(() => (
+    filterGroups
+      .map((g) => ({ id: g.group_id, name: g.group_name }))
+      .filter((g) => g.id && g.name)
+      .sort((a, b) => a.name.localeCompare(b.name))
+  ), [filterGroups]);
 
   const stockMap = useMemo(() => {
     const map = {};
     for (const s of allStock) {
       if (!map[s.product_id]) map[s.product_id] = [];
-      const godown = godowns.find(g => g.godown_id === s.godown_id);
+      const godown = filterGodowns.find(g => g.godown_id === s.godown_id);
       if (godown) {
         map[s.product_id].push({ godown_name: godown.name, godown_id: s.godown_id, current_stock: s.current_stock ?? 0 });
       }
     }
     return map;
-  }, [allStock, godowns]);
+  }, [allStock, filterGodowns]);
 
-  const productCountByGodown = useMemo(() => {
-    const counts = {};
-    for (const p of products) {
-      if (p.godown_id) {
-        counts[p.godown_id] = (counts[p.godown_id] || 0) + 1;
-      }
-    }
-    return counts;
-  }, [products]);
-
-  const filteredProducts = useMemo(() => {
-    const term = searchTerm.toLowerCase().trim();
-    let result = products.filter(p => {
-      if (!term) return true;
-      const groupName = p.group_id ? (groupNameMap[p.group_id] || '') : '';
-      const stocks = stockMap[p.product_id] || [];
-      const godownNames = stocks.map(s => s.godown_name).join(' ');
-      const createdDate = p.created_at ? (() => {
-        try { return format(new Date(p.created_at), 'dd/MM/yyyy'); } catch { return ''; }
-      })() : '';
-
-      return (
-        p.name?.toLowerCase().includes(term) ||
-        p.unit?.toLowerCase().includes(term) ||
-        p.product_type?.toLowerCase().includes(term) ||
-        p.brand_name?.toLowerCase().includes(term) ||
-        p.category?.toLowerCase().includes(term) ||
-        p.mux?.toLowerCase().includes(term) ||
-        p.hsn_code?.toLowerCase().includes(term) ||
-        p.sku?.toLowerCase().includes(term) ||
-        p.product_code?.toLowerCase().includes(term) ||
-        groupName.toLowerCase().includes(term) ||
-        godownNames.toLowerCase().includes(term) ||
-        createdDate.includes(term)
-      );
-    });
-    if (godownFilter !== 'all') {
-      result = result.filter(p =>
-        allStock.some(s => s.product_id === p.product_id && s.godown_id === godownFilter)
-      );
-    }
-    if (transporterFilter !== 'all') {
-      result = result.filter(p =>
-        allStock.some(s => s.product_id === p.product_id && s.godown_id === transporterFilter)
-      );
-    }
-    if (groupingFilter !== 'all') {
-      result = result.filter(p => p.group_id === groupingFilter);
-    }
-    return result;
-  }, [products, searchTerm, godownFilter, transporterFilter, groupingFilter, allStock, groupNameMap, stockMap]);
-
-  const filteredGodowns = useMemo(() => {
-    const term = searchTerm.toLowerCase().trim();
-    return godowns.filter(g => {
-      const matchType = (g.godown_type || 'Own') === godownTypeFilter;
-      if (!matchType) return false;
-      if (!term) return true;
-      const statusText = g.is_active ? 'active' : 'inactive';
-      return (
-        g.name?.toLowerCase().includes(term) ||
-        g.godown_type?.toLowerCase().includes(term) ||
-        g.location?.toLowerCase().includes(term) ||
-        g.address?.toLowerCase().includes(term) ||
-        g.contact_person?.toLowerCase().includes(term) ||
-        g.phone?.toLowerCase().includes(term) ||
-        g.phone_number?.toLowerCase().includes(term) ||
-        g.contact_number?.toLowerCase().includes(term) ||
-        g.remarks?.toLowerCase().includes(term) ||
-        statusText.includes(term)
-      );
-    });
-  }, [godowns, searchTerm, godownTypeFilter]);
-
-  const rankNameMap = useMemo(() => {
-    const map = {};
-    ranks.forEach(r => { map[r.rank_id] = r.rank_name; });
-    return map;
-  }, [ranks]);
-
-  const filteredCustomers = useMemo(() => {
-    const term = searchTerm.toLowerCase().trim();
-    let result = customers.filter(c => {
-      if (!term) return true;
-      const rankName = c.ranks?.rank_name || (c.rank_id ? rankNameMap[c.rank_id] : '') || '';
-      return (
-        c.name?.toLowerCase().includes(term) ||
-        c.location?.toLowerCase().includes(term) ||
-        c.phone_number?.toLowerCase().includes(term) ||
-        c.phone?.toLowerCase().includes(term) ||
-        c.mobile?.toLowerCase().includes(term) ||
-        c.email?.toLowerCase().includes(term) ||
-        c.gst_number?.toLowerCase().includes(term) ||
-        c.gst_no?.toLowerCase().includes(term) ||
-        c.gstin?.toLowerCase().includes(term) ||
-        c.pan_number?.toLowerCase().includes(term) ||
-        c.pan_no?.toLowerCase().includes(term) ||
-        c.address?.toLowerCase().includes(term) ||
-        c.contact_person?.toLowerCase().includes(term) ||
-        c.crm_follow_up?.toLowerCase().includes(term) ||
-        c.customer_code?.toLowerCase().includes(term) ||
-        rankName.toLowerCase().includes(term)
-      );
-    });
-    if (customerRankFilter !== 'all') {
-      result = result.filter(c => c.rank_id === customerRankFilter);
-    }
-    return result;
-  }, [customers, searchTerm, customerRankFilter, rankNameMap]);
-
-  const filteredVendors = useMemo(() => {
-    const term = searchTerm.toLowerCase().trim();
-    return vendors.filter(v => {
-      if (!term) return true;
-      return (
-        v.name?.toLowerCase().includes(term) ||
-        v.location?.toLowerCase().includes(term) ||
-        v.phone_number?.toLowerCase().includes(term) ||
-        v.phone?.toLowerCase().includes(term) ||
-        v.email?.toLowerCase().includes(term) ||
-        v.gst_number?.toLowerCase().includes(term) ||
-        v.gst_no?.toLowerCase().includes(term) ||
-        v.gstin?.toLowerCase().includes(term) ||
-        v.pan_number?.toLowerCase().includes(term) ||
-        v.pan_no?.toLowerCase().includes(term) ||
-        v.address?.toLowerCase().includes(term) ||
-        v.contact_person?.toLowerCase().includes(term) ||
-        v.vendor_code?.toLowerCase().includes(term)
-      );
-    });
-  }, [vendors, searchTerm]);
-
-  const filteredTransporters = useMemo(() => {
-    const term = searchTerm.toLowerCase().trim();
-    return transporters.filter(t => {
-      if (!term) return true;
-      return (
-        t.name?.toLowerCase().includes(term) ||
-        t.vehicle_number?.toLowerCase().includes(term) ||
-        t.driver_phone_number?.toLowerCase().includes(term) ||
-        t.driver_phone?.toLowerCase().includes(term) ||
-        t.driver_name?.toLowerCase().includes(term) ||
-        t.phone_number?.toLowerCase().includes(term) ||
-        t.phone?.toLowerCase().includes(term) ||
-        t.contact_person?.toLowerCase().includes(term) ||
-        t.location?.toLowerCase().includes(term) ||
-        t.address?.toLowerCase().includes(term) ||
-        t.transporter_code?.toLowerCase().includes(term)
-      );
-    });
-  }, [transporters, searchTerm]);
-
-  const filteredGroups = useMemo(() => {
-    const term = searchTerm.toLowerCase().trim();
-    return groups.filter(g => {
-      if (!term) return true;
-      const matchGroupName = g.group_name?.toLowerCase().includes(term);
-      const matchDescription = g.description?.toLowerCase().includes(term);
-      const matchBrand = g.brand?.toLowerCase().includes(term);
-      const matchCategory = g.category?.toLowerCase().includes(term);
-      const matchProducts = g.allProducts?.some(p =>
-        p.product_name?.toLowerCase().includes(term) ||
-        p.name?.toLowerCase().includes(term)
-      );
-      return matchGroupName || matchDescription || matchBrand || matchCategory || matchProducts;
-    });
-  }, [groups, searchTerm]);
-
-  const filteredRanks = useMemo(() => {
-    const term = searchTerm.toLowerCase().trim();
-    return ranks.filter(r => {
-      if (!term) return true;
-      const createdDate = r.created_at ? (() => {
-        try { return format(new Date(r.created_at), 'dd/MM/yyyy'); } catch { return ''; }
-      })() : '';
-      return (
-        r.rank_name?.toLowerCase().includes(term) ||
-        r.description?.toLowerCase().includes(term) ||
-        String(r.rank_id || '').toLowerCase().includes(term) ||
-        createdDate.includes(term)
-      );
-    });
-  }, [ranks, searchTerm]);
-
-  const filteredFreightRates = useMemo(() => {
-    const term = searchTerm.toLowerCase().trim();
-    return freightRates.filter(r => {
-      if (!term) return true;
-      const transporterName = r.transporters?.name || '';
-      return (
-        transporterName.toLowerCase().includes(term) ||
-        r.city?.toLowerCase().includes(term) ||
-        String(r.rate_with_gst || '').includes(term) ||
-        String(r.rate_without_gst || '').includes(term)
-      );
-    });
-  }, [freightRates, searchTerm]);
-
-  const totalProductPages = Math.max(1, Math.ceil(filteredProducts.length / itemsPerPage));
-  const totalGodownPages = Math.max(1, Math.ceil(filteredGodowns.length / itemsPerPage));
-  const totalCustomerPages = Math.max(1, Math.ceil(filteredCustomers.length / itemsPerPage));
-  const totalVendorPages = Math.max(1, Math.ceil(filteredVendors.length / itemsPerPage));
-  const totalTransporterPages = Math.max(1, Math.ceil(filteredTransporters.length / itemsPerPage));
-  const totalGroupPages = Math.max(1, Math.ceil(filteredGroups.length / itemsPerPage));
-  const totalRankPages = Math.max(1, Math.ceil(filteredRanks.length / itemsPerPage));
-
-  const currentProducts = useMemo(() => {
-    const start = (currentPage - 1) * itemsPerPage;
-    return filteredProducts.slice(start, start + itemsPerPage);
-  }, [filteredProducts, currentPage, itemsPerPage]);
-
-  const currentGodowns = useMemo(() => {
-    const start = (currentPage - 1) * itemsPerPage;
-    return filteredGodowns.slice(start, start + itemsPerPage);
-  }, [filteredGodowns, currentPage, itemsPerPage]);
-
-  const currentCustomers = useMemo(() => {
-    const start = (currentPage - 1) * itemsPerPage;
-    return filteredCustomers.slice(start, start + itemsPerPage);
-  }, [filteredCustomers, currentPage, itemsPerPage]);
-
-  const currentVendors = useMemo(() => {
-    const start = (currentPage - 1) * itemsPerPage;
-    return filteredVendors.slice(start, start + itemsPerPage);
-  }, [filteredVendors, currentPage, itemsPerPage]);
-
-  const currentTransporters = useMemo(() => {
-    const start = (currentPage - 1) * itemsPerPage;
-    return filteredTransporters.slice(start, start + itemsPerPage);
-  }, [filteredTransporters, currentPage, itemsPerPage]);
-
-  const currentGroups = useMemo(() => {
-    const start = (currentPage - 1) * itemsPerPage;
-    return filteredGroups.slice(start, start + itemsPerPage);
-  }, [filteredGroups, currentPage, itemsPerPage]);
-
-  const currentRanks = useMemo(() => {
-    const start = (currentPage - 1) * itemsPerPage;
-    return filteredRanks.slice(start, start + itemsPerPage);
-  }, [filteredRanks, currentPage, itemsPerPage]);
+  const effectiveItemsPerPage = resolvePageSize(itemsPerPage, totalItems, [50, 100, 150, 200]);
+  const totalPages = Math.max(1, Math.ceil(totalItems / effectiveItemsPerPage));
 
   useEffect(() => {
     if (visibleTabs.length > 0 && !visibleTabs.some(t => t.id === activeTab)) {
@@ -434,69 +202,241 @@ const Master = () => {
     }
   }, [visibleTabs, activeTab]);
 
-  useEffect(() => { loadData(); }, []);
-  useEffect(() => { setSearchTerm(''); }, [activeTab]);
-  useEffect(() => { setCurrentPage(1); }, [searchTerm, activeTab, godownFilter, transporterFilter, groupingFilter, godownTypeFilter, customerRankFilter]);
+  // Debounce search input so server queries fire once the user pauses typing
+  useEffect(() => {
+    if (!searchTerm.trim()) {
+      setDebouncedSearch('');
+      setCurrentPage(1);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchTerm.trim());
+      setCurrentPage(1);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
 
-  const loadData = async () => {
-    setLoading(true);
-    try {
-      const [p, g, s, c, v, t, gr, rk, fr] = await Promise.all([
-        getAllProducts(), getAllGodowns(), getAllProductStock(),
-        getAllCustomers(), getAllVendors(), getAllTransporters(),
-        getAllGroups(),
-        // Falls back to empty rather than failing the whole page — lets
-        // every other Master tab keep working even before the `ranks`
-        // table migration has been run.
-        getAllRanks().catch(() => []),
-        getFreightRates().catch(err => {
-          console.error('Failed to load freight rates:', err);
-          return [];
-        }),
-      ]);
-      setProducts(p); setGodowns(g); setAllStock(s);
-      setCustomers(c); setVendors(v); setTransporters(t);
-      setGroups(gr); setRanks(rk); setFreightRates(fr);
-    } catch (err) { toast.error('Failed to load data'); }
-    setLoading(false);
+  const handleItemsPerPageChange = (val) => {
+    setItemsPerPage(val);
+    setCurrentPage(1);
   };
 
-  // Exports exactly what the Products tab currently shows (search + filters
-  // applied, all pages) as a CSV.
-  const exportProductsCSV = () => {
-    const rows = [[
-      'Product Name', 'Unit', 'Product Type', 'Brand Name', 'Category', 'Mux', 'Grouping',
-      'Lead Time (Days)', 'Safety Factor', 'Godown Stock', 'Total Stock', 'Created',
-    ]];
-    filteredProducts.forEach(p => {
-      const stocks = stockMap[p.product_id] || [];
-      const totalStock = stocks.reduce((sum, s) => sum + (Number(s.current_stock) || 0), 0);
-      let created = '';
-      try { created = p.created_at ? format(new Date(p.created_at), 'dd/MM/yyyy') : ''; } catch { created = ''; }
-      rows.push([
-        p.name || '',
-        p.unit || '',
-        p.product_type || '',
-        p.brand_name || '',
-        p.category || '',
-        p.mux || '',
-        (p.group_id && groupNameMap[p.group_id]) || '',
-        p.lead_time ?? '',
-        p.safety_factor ?? '',
-        stocks.map(s => `${s.godown_name}: ${s.current_stock}`).join('; '),
-        totalStock,
-        created,
-      ]);
-    });
-    const csv = rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
-    // Leading BOM so Excel opens it as UTF-8.
-    const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `products_export_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+  // Lazily load all products only when BulkImportOpeningStockModal opens
+  useEffect(() => {
+    if (openingStockImportOpen && importAllProducts.length === 0) {
+      getAllProducts().then(setImportAllProducts).catch(() => {});
+    }
+  }, [openingStockImportOpen, importAllProducts.length]);
+
+  const loadData = useCallback(async () => {
+    const seq = ++fetchSeqRef.current;
+    setLoading(true);
+    try {
+      if (activeTab === 'products') {
+        const [godownList, groupList] = await Promise.all([
+          filterGodownsRef.current.length > 0 ? Promise.resolve(filterGodownsRef.current) : getAllGodowns(),
+          filterGroupsRef.current.length > 0 ? Promise.resolve(filterGroupsRef.current) : getGroupDropdownOptions(),
+        ]);
+        if (seq !== fetchSeqRef.current) return;
+        if (filterGodownsRef.current.length === 0) {
+          filterGodownsRef.current = godownList;
+          setFilterGodowns(godownList);
+        }
+        if (filterGroupsRef.current.length === 0) {
+          filterGroupsRef.current = groupList;
+          setFilterGroups(groupList);
+        }
+
+        const termLower = debouncedSearch.toLowerCase();
+        const matchingGroupIds = termLower
+          ? groupList.filter(g => g.group_name?.toLowerCase().includes(termLower)).map(g => g.group_id)
+          : [];
+
+        const res = await getProductsPage({
+          page: currentPage,
+          pageSize: itemsPerPage,
+          search: debouncedSearch,
+          godownFilter,
+          transporterFilter,
+          groupingFilter,
+          matchingGroupIds,
+        });
+        if (seq !== fetchSeqRef.current) return;
+        setProducts(res.data);
+        setAllStock(res.stockRows);
+        setTotalItems(res.total);
+      } else if (activeTab === 'godowns') {
+        const res = await getGodownsPage({
+          page: currentPage,
+          pageSize: itemsPerPage,
+          search: debouncedSearch,
+          typeFilter: godownTypeFilter,
+        });
+        if (seq !== fetchSeqRef.current) return;
+        setGodowns(res.data);
+        setProductCountByGodown(res.productCounts);
+        setTotalItems(res.total);
+      } else if (activeTab === 'customers') {
+        const rankList = filterRanksRef.current.length > 0
+          ? filterRanksRef.current
+          : await getAllRanks().catch(() => []);
+        if (seq !== fetchSeqRef.current) return;
+        if (filterRanksRef.current.length === 0) {
+          filterRanksRef.current = rankList;
+          setFilterRanks(rankList);
+        }
+
+        const termLower = debouncedSearch.toLowerCase();
+        const matchingRankIds = termLower
+          ? rankList.filter(r => r.rank_name?.toLowerCase().includes(termLower)).map(r => r.rank_id)
+          : [];
+
+        const res = await getCustomersPage({
+          page: currentPage,
+          pageSize: itemsPerPage,
+          search: debouncedSearch,
+          rankFilter: customerRankFilter,
+          matchingRankIds,
+        });
+        if (seq !== fetchSeqRef.current) return;
+        setCustomers(res.data);
+        setTotalItems(res.total);
+      } else if (activeTab === 'vendors') {
+        const res = await getVendorsPage({
+          page: currentPage,
+          pageSize: itemsPerPage,
+          search: debouncedSearch,
+        });
+        if (seq !== fetchSeqRef.current) return;
+        setVendors(res.data);
+        setTotalItems(res.total);
+      } else if (activeTab === 'transporters') {
+        const [godownList, res] = await Promise.all([
+          filterGodownsRef.current.length > 0 ? Promise.resolve(filterGodownsRef.current) : getAllGodowns(),
+          getTransportersPage({
+            page: currentPage,
+            pageSize: itemsPerPage,
+            search: debouncedSearch,
+          }),
+        ]);
+        if (seq !== fetchSeqRef.current) return;
+        if (filterGodownsRef.current.length === 0) {
+          filterGodownsRef.current = godownList;
+          setFilterGodowns(godownList);
+        }
+        setTransporters(res.data);
+        setTotalItems(res.total);
+      } else if (activeTab === 'product-grouping') {
+        const res = await getGroupsPage({
+          page: currentPage,
+          pageSize: itemsPerPage,
+          search: debouncedSearch,
+        });
+        if (seq !== fetchSeqRef.current) return;
+        setGroups(res.data);
+        setTotalItems(res.total);
+      } else if (activeTab === 'ranks') {
+        const res = await getRanksPage({
+          page: currentPage,
+          pageSize: itemsPerPage,
+          search: debouncedSearch,
+        });
+        if (seq !== fetchSeqRef.current) return;
+        setRanks(res.data);
+        setTotalItems(res.total);
+      } else if (activeTab === 'freight-sheet') {
+        const res = await getFreightRatesPage({
+          page: currentPage,
+          pageSize: itemsPerPage,
+          search: debouncedSearch,
+        });
+        if (seq !== fetchSeqRef.current) return;
+        setFreightRates(res.data);
+        setTotalItems(res.total);
+      }
+    } catch (err) {
+      if (seq === fetchSeqRef.current) {
+        console.error('Failed to load master data:', err);
+        toast.error('Failed to load data');
+      }
+    }
+    if (seq === fetchSeqRef.current) setLoading(false);
+  }, [
+    activeTab, currentPage, itemsPerPage, debouncedSearch,
+    godownFilter, transporterFilter, groupingFilter, godownTypeFilter, customerRankFilter,
+  ]);
+
+  useEffect(() => { loadData(); }, [loadData]);
+
+  // Refreshes active tab AND clears cached filter dropdowns if master entities mutated
+  const refreshAfterMutation = () => {
+    filterGodownsRef.current = [];
+    filterGroupsRef.current = [];
+    filterRanksRef.current = [];
+    setImportAllProducts([]);
+    loadData();
+  };
+
+  // Exports every product matching current search + filters (all pages) as CSV.
+  const exportProductsCSV = async () => {
+    const toastId = toast.loading('Exporting products...');
+    try {
+      const termLower = debouncedSearch.toLowerCase();
+      const matchingGroupIds = termLower
+        ? filterGroups.filter(g => g.group_name?.toLowerCase().includes(termLower)).map(g => g.group_id)
+        : [];
+      const res = await getProductsPage({
+        all: true,
+        search: debouncedSearch,
+        godownFilter,
+        transporterFilter,
+        groupingFilter,
+        matchingGroupIds,
+      });
+      const exportStockMap = {};
+      for (const s of res.stockRows || []) {
+        if (!exportStockMap[s.product_id]) exportStockMap[s.product_id] = [];
+        const godown = filterGodowns.find(g => g.godown_id === s.godown_id);
+        if (godown) {
+          exportStockMap[s.product_id].push({ godown_name: godown.name, current_stock: s.current_stock ?? 0 });
+        }
+      }
+      const rows = [[
+        'Product Name', 'Unit', 'Product Type', 'Brand Name', 'Category', 'Mux', 'Grouping',
+        'Lead Time (Days)', 'Safety Factor', 'Godown Stock', 'Total Stock', 'Created',
+      ]];
+      (res.data || []).forEach(p => {
+        const stocks = exportStockMap[p.product_id] || [];
+        const totalStock = stocks.reduce((sum, s) => sum + (Number(s.current_stock) || 0), 0);
+        let created = '';
+        try { created = p.created_at ? format(new Date(p.created_at), 'dd/MM/yyyy') : ''; } catch { created = ''; }
+        rows.push([
+          p.name || '',
+          p.unit || '',
+          p.product_type || '',
+          p.brand_name || '',
+          p.category || '',
+          p.mux || '',
+          (p.group_id && groupNameMap[p.group_id]) || '',
+          p.lead_time ?? '',
+          p.safety_factor ?? '',
+          stocks.map(s => `${s.godown_name}: ${s.current_stock}`).join('; '),
+          totalStock,
+          created,
+        ]);
+      });
+      const csv = rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+      const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `products_export_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success('Products exported', { id: toastId });
+    } catch (err) {
+      toast.error('Failed to export products', { id: toastId });
+    }
   };
 
   const handleEditProduct = (product) => {
@@ -735,7 +675,7 @@ const Master = () => {
                   <div className="w-[calc(50%-0.3125rem)] sm:w-36 shrink-0">
                     <FilterSelect
                       value={godownFilter}
-                      onValueChange={setGodownFilter}
+                      onValueChange={(v) => { setGodownFilter(v); setCurrentPage(1); }}
                       options={ownGodowns.map(g => ({ id: g.godown_id, name: g.name }))}
                       placeholder="All Godowns"
                       label="Filter by Godown"
@@ -747,7 +687,7 @@ const Master = () => {
                   <div className="w-[calc(50%-0.3125rem)] sm:w-36 shrink-0">
                     <FilterSelect
                       value={transporterFilter}
-                      onValueChange={setTransporterFilter}
+                      onValueChange={(v) => { setTransporterFilter(v); setCurrentPage(1); }}
                       options={transporterGodowns.map(g => ({ id: g.godown_id, name: g.name }))}
                       placeholder="All Transporters"
                       label="Filter by Transporter"
@@ -759,7 +699,7 @@ const Master = () => {
                   <div className="w-[calc(50%-0.3125rem)] sm:w-36 shrink-0">
                     <FilterSelect
                       value={groupingFilter}
-                      onValueChange={setGroupingFilter}
+                      onValueChange={(v) => { setGroupingFilter(v); setCurrentPage(1); }}
                       options={productGroupings}
                       placeholder="All Groupings"
                       label="Filter by Grouping"
@@ -767,12 +707,12 @@ const Master = () => {
                     />
                   </div>
                 )}
-                {activeTab === 'customers' && ranks.length > 0 && (
+                {activeTab === 'customers' && filterRanks.length > 0 && (
                   <div className="w-[calc(50%-0.3125rem)] sm:w-36 shrink-0">
                     <FilterSelect
                       value={customerRankFilter}
-                      onValueChange={setCustomerRankFilter}
-                      options={ranks.map(r => ({ id: r.rank_id, name: r.rank_name }))}
+                      onValueChange={(v) => { setCustomerRankFilter(v); setCurrentPage(1); }}
+                      options={filterRanks.map(r => ({ id: r.rank_id, name: r.rank_name }))}
                       placeholder="All Ranks"
                       label="Filter by Rank"
                       allLabel="All Ranks"
@@ -781,12 +721,12 @@ const Master = () => {
                 )}
                 {activeTab === 'godowns' && (
                   <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200 w-fit shrink-0">
-                    <button type="button" onClick={() => setGodownTypeFilter('Own')}
+                    <button type="button" onClick={() => { setGodownTypeFilter('Own'); setCurrentPage(1); }}
                       className={`px-3 py-1 text-xs font-semibold rounded-md transition-all h-6 flex items-center ${godownTypeFilter === 'Own' ? 'bg-white text-primary shadow-sm' : 'text-slate-500 hover:text-slate-700'
                         }`}>
                       Own
                     </button>
-                    <button type="button" onClick={() => setGodownTypeFilter('Transporter')}
+                    <button type="button" onClick={() => { setGodownTypeFilter('Transporter'); setCurrentPage(1); }}
                       className={`px-3 py-1 text-xs font-semibold rounded-md transition-all h-6 flex items-center ${godownTypeFilter === 'Transporter' ? 'bg-white text-primary shadow-sm' : 'text-slate-500 hover:text-slate-700'
                         }`}>
                       Transporter
@@ -809,7 +749,7 @@ const Master = () => {
                       </Button>
                     )}
                     {activeTab === 'products' && (
-                      <Button onClick={exportProductsCSV} disabled={filteredProducts.length === 0} variant="outline" className="gap-2 px-3 h-8 text-sm font-medium shrink-0">
+                      <Button onClick={exportProductsCSV} disabled={totalItems === 0} variant="outline" className="gap-2 px-3 h-8 text-sm font-medium shrink-0">
                         <Download size={15} /><span>Export CSV</span>
                       </Button>
                     )}
@@ -843,65 +783,71 @@ const Master = () => {
             <div className="flex flex-col flex-1">
               {activeTab === 'products' && (
                 <div className="flex flex-col flex-1">
-                  <ProductTable products={currentProducts} totalItems={filteredProducts.length} loading={loading} onEdit={handleEditProduct} searchTerm={searchTerm} stockMap={stockMap} groupNameMap={groupNameMap}
-                    currentPage={currentPage} totalPages={totalProductPages} itemsPerPage={itemsPerPage}
-                    onPageChange={setCurrentPage} onItemsPerPageChange={setItemsPerPage} />
+                  <ProductTable products={products} totalItems={totalItems} loading={loading} onEdit={handleEditProduct} searchTerm={searchTerm} stockMap={stockMap} groupNameMap={groupNameMap}
+                    currentPage={currentPage} totalPages={totalPages} itemsPerPage={itemsPerPage}
+                    onPageChange={setCurrentPage} onItemsPerPageChange={handleItemsPerPageChange} />
                 </div>
               )}
               {activeTab === 'godowns' && (
                 <div className="flex flex-col flex-1">
-                  <GodownTable godowns={currentGodowns} totalItems={filteredGodowns.length} loading={loading} onToggle={handleToggleGodown} onEdit={handleEditGodown} searchTerm={searchTerm} user={user} onDelete={handleDeleteGodown} typeFilter={godownTypeFilter}
-                    currentPage={currentPage} totalPages={totalGodownPages} itemsPerPage={itemsPerPage}
-                    onPageChange={setCurrentPage} onItemsPerPageChange={setItemsPerPage}
+                  <GodownTable godowns={godowns} totalItems={totalItems} loading={loading} onToggle={handleToggleGodown} onEdit={handleEditGodown} searchTerm={searchTerm} user={user} onDelete={handleDeleteGodown} typeFilter={godownTypeFilter}
+                    currentPage={currentPage} totalPages={totalPages} itemsPerPage={itemsPerPage}
+                    onPageChange={setCurrentPage} onItemsPerPageChange={handleItemsPerPageChange}
                     productCounts={productCountByGodown} />
                 </div>
               )}
               {activeTab === 'customers' && (
                 <div className="flex flex-col flex-1">
-                  <CustomerTable customers={currentCustomers} totalItems={filteredCustomers.length} loading={loading} onEdit={handleEditCustomer} searchTerm={searchTerm}
-                    currentPage={currentPage} totalPages={totalCustomerPages} itemsPerPage={itemsPerPage}
-                    onPageChange={setCurrentPage} onItemsPerPageChange={setItemsPerPage}
-                    ranks={ranks} />
+                  <CustomerTable customers={customers} totalItems={totalItems} loading={loading} onEdit={handleEditCustomer} searchTerm={searchTerm}
+                    currentPage={currentPage} totalPages={totalPages} itemsPerPage={itemsPerPage}
+                    onPageChange={setCurrentPage} onItemsPerPageChange={handleItemsPerPageChange}
+                    ranks={filterRanks} />
                 </div>
               )}
               {activeTab === 'vendors' && (
                 <div className="flex flex-col flex-1">
-                  <VendorTable vendors={currentVendors} totalItems={filteredVendors.length} loading={loading} onEdit={handleEditVendor} searchTerm={searchTerm}
-                    currentPage={currentPage} totalPages={totalVendorPages} itemsPerPage={itemsPerPage}
-                    onPageChange={setCurrentPage} onItemsPerPageChange={setItemsPerPage} />
+                  <VendorTable vendors={vendors} totalItems={totalItems} loading={loading} onEdit={handleEditVendor} searchTerm={searchTerm}
+                    currentPage={currentPage} totalPages={totalPages} itemsPerPage={itemsPerPage}
+                    onPageChange={setCurrentPage} onItemsPerPageChange={handleItemsPerPageChange} />
                 </div>
               )}
               {activeTab === 'transporters' && (
                 <div className="flex flex-col flex-1">
-                  <TransporterTable transporters={currentTransporters} totalItems={filteredTransporters.length} loading={loading} onEdit={handleEditTransporter} searchTerm={searchTerm}
-                    currentPage={currentPage} totalPages={totalTransporterPages} itemsPerPage={itemsPerPage}
-                    onPageChange={setCurrentPage} onItemsPerPageChange={setItemsPerPage} />
+                  <TransporterTable transporters={transporters} totalItems={totalItems} loading={loading} onEdit={handleEditTransporter} searchTerm={searchTerm}
+                    currentPage={currentPage} totalPages={totalPages} itemsPerPage={itemsPerPage}
+                    onPageChange={setCurrentPage} onItemsPerPageChange={handleItemsPerPageChange} />
                 </div>
               )}
               {activeTab === 'product-grouping' && (
                 <div className="flex flex-col flex-1">
-                  <GroupTable groups={currentGroups} totalItems={filteredGroups.length} loading={loading} onEdit={handleEditGroup} onDelete={handleDeleteGroup} searchTerm={searchTerm}
-                    currentPage={currentPage} totalPages={totalGroupPages} itemsPerPage={itemsPerPage}
-                    onPageChange={setCurrentPage} onItemsPerPageChange={setItemsPerPage} />
+                  <GroupTable groups={groups} totalItems={totalItems} loading={loading} onEdit={handleEditGroup} onDelete={handleDeleteGroup} searchTerm={searchTerm}
+                    currentPage={currentPage} totalPages={totalPages} itemsPerPage={itemsPerPage}
+                    onPageChange={setCurrentPage} onItemsPerPageChange={handleItemsPerPageChange} />
                 </div>
               )}
               {activeTab === 'ranks' && (
                 <div className="flex flex-col flex-1">
-                  <RankTable ranks={currentRanks} totalItems={filteredRanks.length} loading={loading} onEdit={handleEditRank} onDelete={handleDeleteRank} searchTerm={searchTerm}
-                    currentPage={currentPage} totalPages={totalRankPages} itemsPerPage={itemsPerPage}
-                    onPageChange={setCurrentPage} onItemsPerPageChange={setItemsPerPage} />
+                  <RankTable ranks={ranks} totalItems={totalItems} loading={loading} onEdit={handleEditRank} onDelete={handleDeleteRank} searchTerm={searchTerm}
+                    currentPage={currentPage} totalPages={totalPages} itemsPerPage={itemsPerPage}
+                    onPageChange={setCurrentPage} onItemsPerPageChange={handleItemsPerPageChange} />
                 </div>
               )}
               {activeTab === 'freight-sheet' && (
                 <div className="flex flex-col flex-1">
                   <FreightRateTable
-                    rates={filteredFreightRates}
+                    rates={freightRates}
+                    totalItems={totalItems}
                     loading={loading}
                     onEdit={(rate) => { setEditingFreightRate(rate); setFreightRateModalOpen(true); }}
                     onDelete={handleDeleteFreightRate}
-                    onRefresh={loadData}
+                    onRefresh={refreshAfterMutation}
                     user={user}
                     searchTerm={searchTerm}
+                    currentPage={currentPage}
+                    totalPages={totalPages}
+                    itemsPerPage={itemsPerPage}
+                    onPageChange={setCurrentPage}
+                    onItemsPerPageChange={handleItemsPerPageChange}
                   />
                 </div>
               )}
@@ -911,27 +857,27 @@ const Master = () => {
       </div>
 
       <ProductModal isOpen={productModalOpen} onClose={handleCloseProductModal}
-        godowns={godowns} groups={groups} products={products} user={user} onSuccess={loadData} editingProduct={editingProduct} />
+        godowns={filterGodowns} groups={filterGroups} products={[]} user={user} onSuccess={refreshAfterMutation} editingProduct={editingProduct} />
       <GodownModal isOpen={godownModalOpen} onClose={handleCloseGodownModal}
-        onSuccess={loadData} editingGodown={editingGodown} products={products} allGodowns={godowns} user={user} />
+        onSuccess={refreshAfterMutation} editingGodown={editingGodown} products={[]} allGodowns={filterGodowns} user={user} />
       <BulkImportModal isOpen={importModalOpen} onClose={() => setImportModalOpen(false)}
-        godowns={godowns} products={products} user={user} onSuccess={loadData} />
+        godowns={filterGodowns} products={[]} user={user} onSuccess={refreshAfterMutation} />
       <BulkImportOpeningStockModal isOpen={openingStockImportOpen} onClose={() => setOpeningStockImportOpen(false)}
-        godowns={godowns} products={products} user={user} onSuccess={loadData} />
+        godowns={filterGodowns} products={importAllProducts} user={user} onSuccess={refreshAfterMutation} />
       <CustomerModal isOpen={customerModalOpen} onClose={handleCloseCustomerModal}
-        onSuccess={loadData} editingCustomer={editingCustomer} user={user} ranks={ranks} />
+        onSuccess={refreshAfterMutation} editingCustomer={editingCustomer} user={user} ranks={filterRanks} />
       <VendorModal isOpen={vendorModalOpen} onClose={handleCloseVendorModal}
-        onSuccess={loadData} editingVendor={editingVendor} user={user} />
+        onSuccess={refreshAfterMutation} editingVendor={editingVendor} user={user} />
       <TransporterModal isOpen={transporterModalOpen} onClose={handleCloseTransporterModal}
-        onSuccess={loadData} editingTransporter={editingTransporter} user={user} godowns={godowns} />
+        onSuccess={refreshAfterMutation} editingTransporter={editingTransporter} user={user} godowns={filterGodowns} />
       <GroupModal isOpen={groupModalOpen} onClose={handleCloseGroupModal}
-        user={user} onSuccess={loadData} editingGroup={editingGroup} />
+        user={user} onSuccess={refreshAfterMutation} editingGroup={editingGroup} />
       <RankModal isOpen={rankModalOpen} onClose={handleCloseRankModal}
-        onSuccess={loadData} editingRank={editingRank} />
+        onSuccess={refreshAfterMutation} editingRank={editingRank} />
       <FreightRateModal
         isOpen={freightRateModalOpen}
         onClose={() => { setFreightRateModalOpen(false); setEditingFreightRate(null); }}
-        onSuccess={loadData}
+        onSuccess={refreshAfterMutation}
         transporters={transporters}
         editingRate={editingFreightRate}
       />
@@ -939,7 +885,7 @@ const Master = () => {
         <BulkImportEntityModal
           isOpen={!!entityImportType}
           onClose={() => setEntityImportType(null)}
-          onSuccess={loadData}
+          onSuccess={refreshAfterMutation}
           config={
             entityImportType === 'customers' ? CUSTOMER_CONFIG :
               entityImportType === 'vendors' ? VENDOR_CONFIG :

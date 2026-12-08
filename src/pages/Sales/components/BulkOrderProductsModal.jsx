@@ -777,7 +777,7 @@ const BulkOrderProductsModal = ({ isOpen, onClose, user, products = [], godowns 
                           <tr>
                             <th className="px-3 py-1.5 whitespace-nowrap">#</th>
                             <th className="px-3 py-1.5 w-4/12">Product <span className="text-red-500">*</span></th>
-                            <th className="px-3 py-1.5 min-w-[84px] whitespace-nowrap">Unit Price</th>
+                            <th className="px-3 py-1.5 min-w-[84px] whitespace-nowrap">Unit Price (/KG)</th>
                             <th className="px-3 py-1.5 min-w-[64px] whitespace-nowrap">Unit</th>
                             <th className="px-3 py-1.5 min-w-[72px] whitespace-nowrap text-right">Qty <span className="text-red-500">*</span></th>
                             <th className="px-3 py-1.5 min-w-[84px] whitespace-nowrap text-right text-emerald-700">Order Qty</th>

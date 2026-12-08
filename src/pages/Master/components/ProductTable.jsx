@@ -9,6 +9,27 @@ import { canEditOrDelete } from '@/lib/permissions';
 const ProductTable = ({ products, totalItems, loading, onEdit, searchTerm, stockMap, groupNameMap, currentPage, totalPages, itemsPerPage, onPageChange, onItemsPerPageChange }) => {
   const { user } = useAuthStore();
   const userCanEdit = canEditOrDelete(user);
+  if (loading) {
+    return (
+      <div className="p-12 text-center">
+        <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-primary mx-auto mb-3"></div>
+        <p className="text-sm text-slate-400">Loading products...</p>
+      </div>
+    );
+  }
+  if (totalItems === 0) {
+    return (
+      <div className="p-12 text-center">
+        <div className="w-16 h-16 rounded-2xl bg-slate-50 flex items-center justify-center mx-auto mb-4 border border-slate-100">
+          <Package size={32} className="text-slate-300" />
+        </div>
+        <h3 className="text-base font-semibold text-slate-600 mb-1">No Products Found</h3>
+        <p className="text-sm text-slate-400">
+          {searchTerm ? 'No products match your search criteria.' : 'Click "Add Product" above to create your first product.'}
+        </p>
+      </div>
+    );
+  }
   return (
     <DataTable
       headers={[

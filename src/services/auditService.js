@@ -1,4 +1,4 @@
-import { supabase } from '../supabase';
+import { supabase, fetchRangeRowsWithCount } from '../supabase';
 import { startOfDay, endOfDay } from 'date-fns';
 import ExcelJS from 'exceljs';
 
@@ -132,61 +132,50 @@ export const fetchAuditLogs = async ({
   search = '',
 } = {}) => {
   try {
-    let query = supabase
-      .from('system_audit_logs')
-      .select('*', { count: 'exact' })
-      .or('action.neq.CREATE,table_name.not.in.(purchase_indents,sales_orders)');
+    const buildQuery = () => {
+      let query = supabase
+        .from('system_audit_logs')
+        .select('*', { count: 'exact' })
+        .or('action.neq.CREATE,table_name.not.in.(purchase_indents,sales_orders)');
 
-    // Module filter
-    if (module && module !== 'all') {
-      query = query.eq('module', module);
-    }
+      // Module filter
+      if (module && module !== 'all') {
+        query = query.eq('module', module);
+      }
 
-    // Action filter
-    if (action && action !== 'all') {
-      query = query.eq('action', action.toUpperCase());
-    }
+      // Action filter
+      if (action && action !== 'all') {
+        query = query.eq('action', action.toUpperCase());
+      }
 
-    // Date range filter
-    if (dateFrom) {
-      const fromIso = startOfDay(new Date(dateFrom)).toISOString();
-      query = query.gte('created_at', fromIso);
-    }
-    if (dateTo) {
-      const toIso = endOfDay(new Date(dateTo)).toISOString();
-      query = query.lte('created_at', toIso);
-    }
+      // Date range filter
+      if (dateFrom) {
+        const fromIso = startOfDay(new Date(dateFrom)).toISOString();
+        query = query.gte('created_at', fromIso);
+      }
+      if (dateTo) {
+        const toIso = endOfDay(new Date(dateTo)).toISOString();
+        query = query.lte('created_at', toIso);
+      }
 
-    // Text search on record_ref, user_name, or summary
-    if (search && search.trim()) {
-      const cleanSearch = search.trim();
-      query = query.or(
-        `record_ref.ilike.%${cleanSearch}%,user_name.ilike.%${cleanSearch}%,summary.ilike.%${cleanSearch}%,stage.ilike.%${cleanSearch}%`
-      );
-    }
+      // Text search on record_ref, user_name, or summary
+      if (search && search.trim()) {
+        const cleanSearch = search.trim().replace(/[,()]/g, ' ').trim();
+        if (cleanSearch) {
+          query = query.or(
+            `record_ref.ilike.%${cleanSearch}%,user_name.ilike.%${cleanSearch}%,summary.ilike.%${cleanSearch}%,stage.ilike.%${cleanSearch}%`
+          );
+        }
+      }
 
-    // Server-side Range Pagination
+      return query.order('created_at', { ascending: false });
+    };
+
+    // Server-side Range Pagination (automatically chunks if pageSize > 1000)
     const fromIndex = (page - 1) * pageSize;
     const toIndex = fromIndex + pageSize - 1;
 
-    query = query
-      .order('created_at', { ascending: false })
-      .range(fromIndex, toIndex);
-
-    const { data, count, error } = await query;
-
-    if (error) {
-      // Check if table has not been created yet in Supabase
-      if (error.code === 'PGRST205' || error.message?.includes('schema cache')) {
-        return {
-          data: [],
-          count: 0,
-          isMissingTable: true,
-          error: error.message,
-        };
-      }
-      throw error;
-    }
+    const { data, count } = await fetchRangeRowsWithCount(buildQuery, fromIndex, toIndex);
 
     return {
       data: data || [],
@@ -195,6 +184,14 @@ export const fetchAuditLogs = async ({
       error: null,
     };
   } catch (err) {
+    if (err?.code === 'PGRST205' || err?.message?.includes('schema cache')) {
+      return {
+        data: [],
+        count: 0,
+        isMissingTable: true,
+        error: err.message,
+      };
+    }
     console.error('Error fetching audit logs:', err);
     return {
       data: [],

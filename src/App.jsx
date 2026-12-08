@@ -19,6 +19,7 @@ import ChecklistApp from './checklist/ChecklistApp';
 import DocsApp from './docs/DocsApp';
 import WhatsAppApp from './whatsapp/WhatsAppApp';
 import TransactionHistory from './pages/TransactionHistory/TransactionHistory';
+import SessionManager from './components/SessionManager';
 import { PAGES } from './constants';
 
 function App() {
@@ -26,6 +27,7 @@ function App() {
     <div className="gradient-bg min-h-screen">
       <ConfirmDialogProvider>
       <Router>
+        <SessionManager />
         <Toaster position="top-right" containerStyle={{ zIndex: 99999 }} />
         <Routes>
           <Route path="/login" element={<Login />} />

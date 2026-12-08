@@ -1,14 +1,14 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Search, ShoppingCart, Plus, ClipboardList, Sparkles, Bell, CheckCircle, Mail, Truck, Download, Upload, ChevronLeft, ChevronRight, Trash2, X } from 'lucide-react';
+import { Search, ShoppingCart, Plus, ClipboardList, Sparkles, Factory, Bell, CheckCircle, Mail, Truck, Download, Upload, ChevronLeft, ChevronRight, Trash2, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import useAuthStore from '../../store/authStore';
-import { getAllOrders, deleteOrder, deleteOrdersBulk } from '../../services/salesService';
+import { getOrdersPage, deleteOrder, deleteOrdersBulk } from '../../services/salesService';
 import { getAllProducts, getAllGodowns } from '../../services/masterService';
 import { getAllCustomers } from '../../services/customerService';
 import { getAllRanks } from '../../services/rankService';
 import { getAllPricingGroups } from '../../services/pricingService';
-import { isOrderFullyDispatched } from '@/lib/orderDispatchStatus';
+import { getPageSizeOptions, resolvePageSize } from '@/lib/pagination';
 import { useConfirm } from '@/hooks/useConfirm';
 import { canEditOrDelete } from '@/lib/permissions';
 import { Input } from '@/components/ui/input';
@@ -19,6 +19,7 @@ import OrderModal from './components/OrderModal';
 import BulkOrderProductsModal from './components/BulkOrderProductsModal';
 import DispatchPlanningTable from './components/DispatchPlanningTable';
 import SmartDispatchPlanning from './components/SmartDispatchPlanning';
+import ProductionPlanning from './components/ProductionPlanning';
 import DispatchCompletedTable from './components/DispatchCompletedTable';
 import InformAfterDispatchTable from './components/InformAfterDispatchTable';
 import SkipDeliveredTable from './components/SkipDeliveredTable';
@@ -26,6 +27,7 @@ import SkipDeliveredTable from './components/SkipDeliveredTable';
 const TABS = [
   { id: 'orders', label: 'Orders', icon: ShoppingCart },
   { id: 'smart-dispatch', label: 'Smart Dispatch Planning', icon: Sparkles },
+  { id: 'production-planning', label: 'Production Planning', icon: Factory },
   { id: 'dispatch-planning', label: 'Dispatch Planning', icon: ClipboardList },
   { id: 'dispatch-completed', label: 'Dispatch Completed', icon: CheckCircle },
   { id: 'skip-delivered', label: 'Skip Delivered', icon: Truck, hidden: true },
@@ -42,6 +44,7 @@ const Sales = () => {
   const setActiveTab = (tab) => setSearchParams({ tab });
 
   const [orders, setOrders] = useState([]);
+  const [totalOrders, setTotalOrders] = useState(0);
   const [products, setProducts] = useState([]);
   const [godowns, setGodowns] = useState([]);
   const [customers, setCustomers] = useState([]);
@@ -53,6 +56,7 @@ const Sales = () => {
 
   const [editingOrder, setEditingOrder] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(PAGE_SIZE_OPTIONS[0]);
   const [dispatchFilter, setDispatchFilter] = useState('pending');
@@ -64,16 +68,20 @@ const Sales = () => {
   const [statusFilter, setStatusFilter] = useState('pending');
   const [selectedOrderIds, setSelectedOrderIds] = useState(new Set());
   const [deletingSelectedOrders, setDeletingSelectedOrders] = useState(false);
+  const fetchSeqRef = useRef(0);
+  const refLoadedRef = useRef(false);
+  const godownsLoadedRef = useRef(false);
 
   const canDeleteOrders = canEditOrDelete(user);
 
   const visibleTabs = useMemo(() => {
     const allowedTabs = user?.tab_access?.sales;
     if (!allowedTabs || allowedTabs.length === 0) return [];
-    // Smart Dispatch Planning was split out of Dispatch Planning, so anyone
-    // who already had that tab keeps access without a settings change.
+    // Smart Dispatch Planning & Production Planning were split out of Dispatch
+    // Planning, so anyone who already had that tab keeps access without a settings change.
     const canSee = (id) => allowedTabs.includes(id) ||
-      (id === 'smart-dispatch' && allowedTabs.includes('dispatch-planning'));
+      (id === 'smart-dispatch' && allowedTabs.includes('dispatch-planning')) ||
+      (id === 'production-planning' && (allowedTabs.includes('dispatch-planning') || allowedTabs.includes('smart-dispatch')));
     return TABS.filter(tab => canSee(tab.id) && !tab.hidden);
   }, [user]);
 
@@ -85,43 +93,28 @@ const Sales = () => {
     [godowns],
   );
 
-  const filteredOrders = useMemo(() => {
-    const term = searchTerm.trim().toLowerCase();
-    return orders.filter(o => {
-      const matchSearch = !term ||
-        o.order_number?.toLowerCase().includes(term) ||
-        o.customers?.name?.toLowerCase().includes(term);
-      const matchGodown = !godownFilter ||
-        (o.sales_order_items || []).some(item => String(item.godown_id) === godownFilter);
-      const matchType = !typeFilter || o.process_type === typeFilter;
-      
-      const isCompleted = isOrderFullyDispatched(o);
-      const matchStatus =
-        statusFilter === 'all'
-          ? true
-          : statusFilter === 'completed'
-          ? isCompleted
-          : term
-          ? true // When searching, allow matching orders regardless of completion status
-          : !isCompleted;
+  const pageSizeOptions = getPageSizeOptions(totalOrders, PAGE_SIZE_OPTIONS);
+  const effectivePageSize = resolvePageSize(pageSize, totalOrders, PAGE_SIZE_OPTIONS);
+  const totalPages = Math.max(1, Math.ceil(totalOrders / effectivePageSize));
+  const currentOrders = orders;
 
-      return matchSearch && matchGodown && matchType && matchStatus;
-    });
-  }, [orders, searchTerm, godownFilter, typeFilter, statusFilter]);
+  useEffect(() => {
+    if (!searchTerm.trim()) {
+      setDebouncedSearch('');
+      setCurrentPage(1);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchTerm.trim());
+      setCurrentPage(1);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredOrders.length / pageSize));
-
-  const currentOrders = useMemo(() => {
-    const start = (currentPage - 1) * pageSize;
-    return filteredOrders.slice(start, start + pageSize);
-  }, [filteredOrders, currentPage, pageSize]);
-
-  useEffect(() => { loadData(); }, []);
-  useEffect(() => { setCurrentPage(1); }, [searchTerm, activeTab, completeFilter, afterFilter, skipFilter, godownFilter, typeFilter, statusFilter, pageSize]);
   // A stale selection referencing orders that just scrolled off-page/out of
   // view (new search, filter, or page) is confusing more than useful — clear
   // it any time what's actually visible changes.
-  useEffect(() => { setSelectedOrderIds(new Set()); }, [searchTerm, activeTab, godownFilter, typeFilter, statusFilter, currentPage]);
+  useEffect(() => { setSelectedOrderIds(new Set()); }, [debouncedSearch, activeTab, godownFilter, typeFilter, statusFilter, currentPage]);
 
   useEffect(() => {
     if (visibleTabs.length > 0 && !visibleTabs.some(t => t.id === activeTab)) {
@@ -129,61 +122,106 @@ const Sales = () => {
     }
   }, [visibleTabs, activeTab]);
 
-  const loadData = async () => {
-    setLoading(true);
-    // Reference data and orders are independent — fire both off together
-    // (rather than awaiting one before starting the other) so the Orders
-    // tab's total load time is the slower of the two, not the sum.
-    const refDataPromise = Promise.all([
+  // Load lightweight godowns once
+  useEffect(() => {
+    if (!godownsLoadedRef.current) {
+      godownsLoadedRef.current = true;
+      getAllGodowns().then(setGodowns).catch(() => {});
+    }
+  }, []);
+
+  // Lazily load heavy modal/dropdown master lists only when needed
+  useEffect(() => {
+    const needsFullRefs = modalOpen || bulkModalOpen || ['dispatch-planning', 'dispatch-completed', 'skip-delivered'].includes(activeTab);
+    if (!needsFullRefs || refLoadedRef.current) return;
+    refLoadedRef.current = true;
+    Promise.all([
       getAllProducts(),
-      getAllGodowns(),
       getAllCustomers(),
       getAllRanks().catch(() => []),
       getAllPricingGroups().catch(() => []),
-    ]);
-    const ordersPromise = getAllOrders();
+    ])
+      .then(([p, c, r, grps]) => {
+        setProducts(p);
+        setCustomers(c);
+        setRanks(r || []);
+        setProductGroups(grps || []);
+      })
+      .catch(() => toast.error('Failed to load reference data'));
+  }, [modalOpen, bulkModalOpen, activeTab]);
 
-    try {
-      const [p, g, c, r, grps] = await refDataPromise;
-      setProducts(p);
-      setGodowns(g);
-      setCustomers(c);
-      setRanks(r || []);
-      setProductGroups(grps || []);
-    } catch (err) { toast.error('Failed to load reference data'); }
-    try {
-      const o = await ordersPromise;
-      setOrders(o);
-    } catch (err) {
-      setOrders([]);
+  const loadData = useCallback(async () => {
+    if (activeTab !== 'orders') {
+      setLoading(false);
+      return;
     }
-    setLoading(false);
-  };
+    const seq = ++fetchSeqRef.current;
+    setLoading(true);
+    try {
+      const res = await getOrdersPage({
+        page: currentPage,
+        pageSize,
+        search: debouncedSearch,
+        godownFilter,
+        typeFilter,
+        statusFilter,
+      });
+      if (seq !== fetchSeqRef.current) return;
+      setOrders(res.data || []);
+      setTotalOrders(res.total || 0);
+    } catch (err) {
+      if (seq === fetchSeqRef.current) {
+        setOrders([]);
+        setTotalOrders(0);
+      }
+    }
+    if (seq === fetchSeqRef.current) setLoading(false);
+  }, [activeTab, currentPage, pageSize, debouncedSearch, godownFilter, typeFilter, statusFilter]);
 
-  const exportOrdersCSV = (data) => {
-    const rows = [
-      ['Order Date', 'Order No.', 'Customer', 'Type', 'Items', 'Total Amount', 'Created'],
-    ];
-    data.forEach(o => {
-      const items = o.sales_order_items || [];
-      rows.push([
-        new Date(o.order_date).toLocaleDateString('en-IN'),
-        o.order_number || '',
-        o.customers?.name || '',
-        o.process_type === 'skip_delivered' ? 'Skip' : o.process_type === 'direct' ? 'Direct' : 'Process',
-        items.length,
-        Number(o.total_amount).toFixed(2),
-        new Date(o.created_at).toLocaleDateString('en-IN'),
-      ]);
-    });
-    const csv = rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
-    const blob = new Blob([csv], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `orders_export_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+  useEffect(() => { loadData(); }, [loadData]);
+
+  const exportOrdersCSV = async () => {
+    const toastId = toast.loading('Exporting orders...');
+    try {
+      const res = await getOrdersPage({
+        all: true,
+        search: debouncedSearch,
+        godownFilter,
+        typeFilter,
+        statusFilter,
+      });
+      const data = res.data || [];
+      if (data.length === 0) {
+        toast.error('No orders to export.', { id: toastId });
+        return;
+      }
+      const rows = [
+        ['Order Date', 'Order No.', 'Customer', 'Type', 'Items', 'Total Amount', 'Created'],
+      ];
+      data.forEach(o => {
+        const items = o.sales_order_items || [];
+        rows.push([
+          new Date(o.order_date).toLocaleDateString('en-IN'),
+          o.order_number || '',
+          o.customers?.name || '',
+          o.process_type === 'skip_delivered' ? 'Skip' : o.process_type === 'direct' ? 'Direct' : 'Process',
+          items.length,
+          Number(o.total_amount).toFixed(2),
+          new Date(o.created_at).toLocaleDateString('en-IN'),
+        ]);
+      });
+      const csv = rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+      const blob = new Blob([csv], { type: 'text/csv' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `orders_export_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success('Orders exported', { id: toastId });
+    } catch {
+      toast.error('Failed to export orders', { id: toastId });
+    }
   };
 
   const handleEditOrder = (order) => {
@@ -293,7 +331,7 @@ const Sales = () => {
 
               <select
                 value={godownFilter}
-                onChange={e => setGodownFilter(e.target.value)}
+                onChange={e => { setGodownFilter(e.target.value); setCurrentPage(1); }}
                 className="h-9 px-2.5 text-xs rounded-md border border-slate-200 bg-white text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/30 shrink-0 min-w-[120px] max-w-[160px]"
               >
                 <option value="">All Godowns</option>
@@ -304,7 +342,7 @@ const Sales = () => {
 
               <select
                 value={typeFilter}
-                onChange={e => setTypeFilter(e.target.value)}
+                onChange={e => { setTypeFilter(e.target.value); setCurrentPage(1); }}
                 className="h-9 px-2.5 text-xs rounded-md border border-slate-200 bg-white text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/30 shrink-0 min-w-[100px] max-w-[140px]"
               >
                 <option value="">All Types</option>
@@ -315,7 +353,7 @@ const Sales = () => {
 
               <select
                 value={statusFilter}
-                onChange={e => setStatusFilter(e.target.value)}
+                onChange={e => { setStatusFilter(e.target.value); setCurrentPage(1); }}
                 className="h-9 px-2.5 text-xs rounded-md border border-slate-200 bg-white text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/30 shrink-0 min-w-[110px] max-w-[150px]"
               >
                 <option value="pending">Pending Orders</option>
@@ -327,7 +365,7 @@ const Sales = () => {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => { setGodownFilter(''); setTypeFilter(''); setStatusFilter('pending'); setSearchTerm(''); }}
+                  onClick={() => { setGodownFilter(''); setTypeFilter(''); setStatusFilter('pending'); setSearchTerm(''); setCurrentPage(1); }}
                   className="h-9 px-2.5 text-xs border-slate-200 hover:bg-slate-50 text-slate-600 shadow-sm shrink-0 gap-1"
                   title="Clear all filters"
                 >
@@ -337,8 +375,8 @@ const Sales = () => {
               )}
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0 ml-auto">
-              {!loading && filteredOrders.length > 0 && (
-                <Button variant="outline" size="sm" onClick={() => exportOrdersCSV(filteredOrders)} className="h-9 gap-1.5 px-3 text-xs font-medium text-slate-600 border-slate-200 hover:bg-slate-50 shrink-0">
+              {!loading && totalOrders > 0 && (
+                <Button variant="outline" size="sm" onClick={exportOrdersCSV} className="h-9 gap-1.5 px-3 text-xs font-medium text-slate-600 border-slate-200 hover:bg-slate-50 shrink-0">
                   <Download size={14} /><span>Export</span>
                 </Button>
               )}
@@ -362,26 +400,26 @@ const Sales = () => {
           </div>
 
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm flex flex-col">
-            <OrderTable orders={currentOrders} totalItems={filteredOrders.length} loading={loading}
+            <OrderTable orders={currentOrders} totalItems={totalOrders} loading={loading}
               onEdit={handleEditOrder} onDelete={handleDeleteOrder} searchTerm={searchTerm}
               selectedIds={selectedOrderIds} onToggleSelect={handleToggleSelectOrder} onToggleSelectAll={handleToggleSelectAllOrders} />
-            {!loading && filteredOrders.length > 0 && (
+            {!loading && totalOrders > 0 && (
               <div className="shrink-0 px-4 py-2.5 border-t border-slate-100 bg-blue-50 flex flex-col sm:flex-row items-center justify-between gap-4">
                 <div className="flex items-center gap-2">
                   <select
-                    value={pageSize}
+                    value={effectivePageSize}
                     onChange={(e) => {
                       setPageSize(Number(e.target.value));
                       setCurrentPage(1);
                     }}
                     className="border border-slate-300 rounded-md px-2 py-1 focus:outline-none focus:border-primary bg-white font-medium text-xs shadow-sm"
                   >
-                    {PAGE_SIZE_OPTIONS.map((val) => (
+                    {pageSizeOptions.map((val) => (
                       <option key={val} value={val}>{val}</option>
                     ))}
                   </select>
                   <span className="text-xs text-slate-500 whitespace-nowrap font-medium hidden sm:inline">
-                    {filteredOrders.length > 0 ? ((currentPage - 1) * pageSize) + 1 : 0}-{Math.min(currentPage * pageSize, filteredOrders.length)} of {filteredOrders.length}
+                    {totalOrders > 0 ? ((currentPage - 1) * effectivePageSize) + 1 : 0}-{Math.min(currentPage * effectivePageSize, totalOrders)} of {totalOrders}
                   </span>
                 </div>
 
@@ -434,6 +472,12 @@ const Sales = () => {
       {activeTab === 'smart-dispatch' && (
         <div className="flex flex-col flex-1">
           <SmartDispatchPlanning godowns={godowns} />
+        </div>
+      )}
+
+      {activeTab === 'production-planning' && (
+        <div className="flex flex-col flex-1">
+          <ProductionPlanning godowns={godowns} products={products} user={user} onProductionSaved={loadData} />
         </div>
       )}
 

@@ -1,12 +1,33 @@
-import { supabase } from '../supabase';
+import { supabase, fetchAllRows, fetchRangeRowsWithCount } from '../supabase';
+
+export const getVendorsPage = async ({ page = 1, pageSize = 50, search = '' } = {}) => {
+  const from = (Math.max(1, page) - 1) * pageSize;
+  const to = from + pageSize - 1;
+  const safeSearch = (search || '').trim().replace(/[,()]/g, ' ').trim();
+
+  const buildQuery = () => {
+    let q = supabase.from('vendors').select('*', { count: 'exact' }).order('name', { ascending: true });
+    if (safeSearch) {
+      q = q.or([
+        `name.ilike.%${safeSearch}%`,
+        `location.ilike.%${safeSearch}%`,
+        `phone_number.ilike.%${safeSearch}%`,
+        `email.ilike.%${safeSearch}%`,
+        `gst_number.ilike.%${safeSearch}%`,
+      ].join(','));
+    }
+    return q;
+  };
+
+  const { data, count } = await fetchRangeRowsWithCount(buildQuery, from, to);
+  return { data: data || [], total: count || 0 };
+};
 
 export const getAllVendors = async () => {
-  const { data, error } = await supabase
+  return fetchAllRows(() => supabase
     .from('vendors')
     .select('*')
-    .order('name', { ascending: true });
-  if (error) throw error;
-  return data || [];
+    .order('name', { ascending: true }));
 };
 
 export const createVendor = async ({ name, location, phone_number, email, gst_number }) => {

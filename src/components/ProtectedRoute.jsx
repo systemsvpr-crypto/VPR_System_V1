@@ -1,12 +1,27 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
+import toast from 'react-hot-toast';
 import useAuthStore from '../store/authStore';
 
 const ProtectedRoute = ({ children }) => {
   const { pathname } = useLocation();
-  const { user } = useAuthStore();
+  const { user, isAuthenticated, expiresAt, logout } = useAuthStore();
+  const isSessionExpired =
+    !isAuthenticated ||
+    !user ||
+    typeof expiresAt !== 'number' ||
+    Date.now() >= expiresAt;
 
-  if (!user) {
+  useEffect(() => {
+    if (isSessionExpired && (user || isAuthenticated)) {
+      logout();
+      toast.error('Session expired due to 15 minutes of inactivity. Please sign in again.', {
+        id: 'session-expired',
+      });
+    }
+  }, [isSessionExpired, user, isAuthenticated, logout]);
+
+  if (isSessionExpired) {
     return <Navigate to="/login" replace />;
   }
 

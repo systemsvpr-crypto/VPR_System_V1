@@ -135,8 +135,8 @@ const Sidebar = ({ onClose }) => {
               Admin: (newData.role?.toLowerCase().includes('admin')) ? 'Yes' : 'No',
             };
 
-            // Update the store immediately
-            useAuthStore.getState().login(updatedUser);
+            // Update the store immediately without resetting idle session expiry
+            useAuthStore.getState().updateUser(updatedUser);
           }
         }
       )
@@ -149,20 +149,6 @@ const Sidebar = ({ onClose }) => {
 
   const handleLogout = () => {
     logout();
-    localStorage.removeItem('user');
-    localStorage.removeItem('user-name');
-    localStorage.removeItem('role');
-    localStorage.removeItem('user-id');
-    localStorage.removeItem('email_id');
-    localStorage.removeItem('phone');
-    localStorage.removeItem('can_self_assign');
-    localStorage.removeItem('profile_image');
-    localStorage.removeItem('department');
-    localStorage.removeItem('division');
-    localStorage.removeItem('user_access');
-    localStorage.removeItem('page_access');
-    localStorage.removeItem('designation');
-    localStorage.removeItem('vpr-systems');
     sessionStorage.clear();
     navigate('/login', { replace: true });
   };

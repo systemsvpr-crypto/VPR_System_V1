@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Search, ShoppingCart, Plus, FileText, Users, CheckCircle, BadgeCheck, Truck, Zap, Download, Upload, Timer, MapPin, ChevronLeft, ChevronRight, X, Calendar } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -62,6 +62,8 @@ const Purchase = () => {
   // (which owns its own item-level fetch) to reload after any indent is
   // created/edited/bulk-uploaded, without touching those popup forms.
   const [dataVersion, setDataVersion] = useState(0);
+  const refsLoadedRef = useRef(false);
+  const transportersLoadedRef = useRef(false);
 
   const visibleTabs = useMemo(() => {
     const allowedTabs = user?.tab_access?.purchase;
@@ -101,32 +103,35 @@ const Purchase = () => {
     return filteredIndents.slice(start, start + pageSize);
   }, [filteredIndents, currentPage, pageSize]);
 
-  useEffect(() => { loadData(); }, []);
-  useEffect(() => { setCurrentPage(1); }, [searchTerm, activeTab, godownFilter, typeFilter, pageSize]);
-
   useEffect(() => {
     if (visibleTabs.length > 0 && !visibleTabs.some(t => t.id === activeTab)) {
       setActiveTab(visibleTabs[0].id);
     }
   }, [visibleTabs, activeTab]);
 
-  const loadData = async () => {
+  const loadData = useCallback(async (forceRefs = false) => {
     setLoading(true);
     try {
-      const [p, g, v, t, grps] = await Promise.all([
-        getAllProducts(), getAllGodowns(), getAllVendors(), getAllTransporters(), getAllGroups(),
-      ]);
-      setProducts(p); setGodowns(g); setVendors(v); setTransporters(t); setGroups(grps || []);
+      const needsTransporters = ['in-transit', 'delivery', 'aawak-details'].includes(activeTab);
+      if (!refsLoadedRef.current || forceRefs) {
+        refsLoadedRef.current = true;
+        const [p, g, v, grps] = await Promise.all([
+          getAllProducts(), getAllGodowns(), getAllVendors(), getAllGroups(),
+        ]);
+        setProducts(p); setGodowns(g); setVendors(v); setGroups(grps || []);
+      }
+      if (needsTransporters && (!transportersLoadedRef.current || forceRefs)) {
+        transportersLoadedRef.current = true;
+        const t = await getAllTransporters();
+        setTransporters(t);
+      }
     } catch (err) { toast.error('Failed to load reference data'); }
-    try {
-      const ind = await getAllIndents();
-      setIndents(ind);
-    } catch (err) {
-      setIndents([]);
-    }
     setLoading(false);
     setDataVersion(v => v + 1);
-  };
+  }, [activeTab]);
+
+  useEffect(() => { loadData(); }, [loadData]);
+  useEffect(() => { setCurrentPage(1); }, [searchTerm, activeTab, godownFilter, typeFilter, pageSize]);
 
   const handleEditIndent = (indent) => {
     if (!canEditOrDelete(user)) {
@@ -180,31 +185,51 @@ const Purchase = () => {
     setEditingIndent(null);
   };
 
-  const exportIndentsCSV = (data) => {
-    const rows = [
-      ['Indent Date', 'Indent No.', 'Vendor', 'Godown', 'Type', 'Items', 'Total Amount', 'Created'],
-    ];
-    data.forEach(o => {
-      const items = o.purchase_indent_items || [];
-      rows.push([
-        new Date(o.indent_date).toLocaleDateString('en-IN'),
-        o.indent_number || '',
-        o.vendors?.name || '',
-        o.godowns?.name || '',
-        o.process_type === 'direct' ? 'Direct' : 'Process',
-        items.length,
-        Number(o.total_amount).toFixed(2),
-        new Date(o.created_at).toLocaleDateString('en-IN'),
-      ]);
-    });
-    const csv = rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
-    const blob = new Blob([csv], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `indents_export_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const exportIndentsCSV = async () => {
+    const toastId = toast.loading('Exporting indents...');
+    try {
+      const ind = await getAllIndents();
+      const term = searchTerm.toLowerCase();
+      const data = ind.filter(o => {
+        const matchSearch =
+          o.indent_number?.toLowerCase().includes(term) ||
+          o.vendors?.name?.toLowerCase().includes(term);
+        const matchGodown = !godownFilter || String(o.godown_id) === godownFilter;
+        const matchType = !typeFilter || o.process_type === typeFilter;
+        return matchSearch && matchGodown && matchType;
+      });
+      if (data.length === 0) {
+        toast.error('No indents to export.', { id: toastId });
+        return;
+      }
+      const rows = [
+        ['Indent Date', 'Indent No.', 'Vendor', 'Godown', 'Type', 'Items', 'Total Amount', 'Created'],
+      ];
+      data.forEach(o => {
+        const items = o.purchase_indent_items || [];
+        rows.push([
+          new Date(o.indent_date).toLocaleDateString('en-IN'),
+          o.indent_number || '',
+          o.vendors?.name || '',
+          o.godowns?.name || '',
+          o.process_type === 'direct' ? 'Direct' : 'Process',
+          items.length,
+          Number(o.total_amount).toFixed(2),
+          new Date(o.created_at).toLocaleDateString('en-IN'),
+        ]);
+      });
+      const csv = rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+      const blob = new Blob([csv], { type: 'text/csv' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `indents_export_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success('Indents exported', { id: toastId });
+    } catch {
+      toast.error('Failed to export indents', { id: toastId });
+    }
   };
 
   return (
@@ -278,11 +303,9 @@ const Purchase = () => {
                         Clear
                       </Button>
                     )}
-                    {filteredIndents.length > 0 && (
-                      <Button variant="outline" onClick={() => exportIndentsCSV(filteredIndents)} className="gap-2 px-4 font-medium text-xs h-9 text-slate-600 border-slate-200 hover:bg-slate-50 shrink-0">
-                        <Download size={16} /><span>Export</span>
-                      </Button>
-                    )}
+                    <Button variant="outline" onClick={exportIndentsCSV} className="gap-2 px-4 font-medium text-xs h-9 text-slate-600 border-slate-200 hover:bg-slate-50 shrink-0">
+                      <Download size={16} /><span>Export</span>
+                    </Button>
                     <Button variant="outline" onClick={() => setBulkModalOpen(true)} className="gap-2 px-4 font-medium text-xs h-9 text-slate-700 border-slate-200 hover:bg-slate-50 shrink-0">
                       <Upload size={16} /><span>Bulk Upload</span>
                     </Button>

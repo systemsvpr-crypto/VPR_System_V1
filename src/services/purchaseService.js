@@ -847,7 +847,7 @@ export const updateVendorSelection = async (item_id, { vendor_id, approved_godow
 };
 
 export const getIndentsForApproval = async () => {
-  const { data: indents, error: indentsErr } = await supabase
+  const indents = await fetchAllRows(() => supabase
     .from('purchase_indents')
     .select(`
       *,
@@ -861,9 +861,7 @@ export const getIndentsForApproval = async () => {
     `)
     .eq('purchase_indent_items.planning_status', 'Planned')
     .eq('process_type', 'process')
-    .order('created_at', { ascending: false });
-
-  if (indentsErr) throw indentsErr;
+    .order('created_at', { ascending: false }));
 
   const filtered = (indents || [])
     .map(indent => ({
@@ -1668,6 +1666,8 @@ export const getAawakDeliveries = async (statusFilter = null) => {
           group_id,
           approved_godown_id,
           approved_vendor_id,
+          planning_date,
+          expected_dispatch_date,
           product_groups:group_id(group_name),
           products:product_id(name, unit, mux, group_id, brand_name, category, product_groups:group_id(group_name)),
           item_vendor:vendor_id(name, location),

@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useOwnStockTotals, StockCell } from '@/components/ProductStockPanel';
 import ProductImsModal, { ImsButton } from '@/components/ProductImsModal';
-import { ShoppingCart, Check, History, Clock, Search, Zap, ArrowRightLeft, ChevronLeft, ChevronRight, Trash2, LayoutGrid, LayoutList, Calendar, CheckCircle2, Truck, User, MapPin, FileText, Package, RotateCw, ChevronDown, ChevronUp, Phone, MessageSquare, MessageCircle, Pencil, X, Eye } from 'lucide-react';
+import { ShoppingCart, Check, History, Clock, Search, Zap, ArrowRightLeft, ChevronLeft, ChevronRight, Trash2, LayoutGrid, LayoutList, Calendar, CheckCircle2, Truck, User, MapPin, FileText, Package, RotateCw, ChevronDown, ChevronUp, Phone, MessageSquare, MessageCircle, Pencil, X, Eye, AlertTriangle } from 'lucide-react';
 import { format } from 'date-fns';
 import toast from 'react-hot-toast';
 import {
@@ -29,6 +29,7 @@ import DeletedIndentDetailsModal from './DeletedIndentDetailsModal';
 import { canEditOrDelete } from '../../../lib/permissions';
 import TableScrollSync from '@/components/TableScrollSync';
 import { useConfirm } from '@/hooks/useConfirm';
+import { getPageSizeOptions, resolvePageSize } from '@/lib/pagination';
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
 
@@ -59,6 +60,86 @@ const IndentTypeBadge = ({ processType }) => (
     </span>
   )
 );
+
+const toYmd = (val) => {
+  if (!val) return '';
+  const s = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? '' : format(d, 'yyyy-MM-dd');
+};
+
+const diffCalendarDays = (targetYmd, baseYmd) => {
+  const [ty, tm, td] = targetYmd.split('-').map(Number);
+  const [by, bm, bd] = baseYmd.split('-').map(Number);
+  return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(by, bm - 1, bd)) / 86400000);
+};
+
+// Compares actual dispatch date (or today for unpicked pending items) against
+// expected dispatch date using calendar-day difference so timezones never shift it.
+const getDeliveryTimingStatus = (expectedVal, actualVal, { isPending = false } = {}) => {
+  const expYmd = toYmd(expectedVal);
+  const actYmd = toYmd(actualVal);
+
+  if (!expYmd) {
+    return { state: 'no_date', label: 'No Exp. Date', detail: 'Expected dispatch date not set', tone: 'neutral' };
+  }
+
+  if (actYmd) {
+    const diff = diffCalendarDays(actYmd, expYmd);
+    if (diff === 0) {
+      return { state: 'on_time', label: 'On Time', detail: 'Dispatched on expected date', diffDays: 0, tone: 'emerald' };
+    }
+    if (diff < 0) {
+      const days = Math.abs(diff);
+      return { state: 'early', label: `Early (${days}d)`, detail: `${days} day${days === 1 ? '' : 's'} early`, diffDays: diff, tone: 'teal' };
+    }
+    return { state: 'delayed', label: `Delayed (${diff}d)`, detail: `${diff} day${diff === 1 ? '' : 's'} late`, diffDays: diff, tone: 'red' };
+  }
+
+  if (isPending) {
+    const todayYmd = format(new Date(), 'yyyy-MM-dd');
+    const diff = diffCalendarDays(todayYmd, expYmd);
+    if (diff > 0) {
+      return { state: 'delayed', label: `Delayed (${diff}d)`, detail: `${diff} day${diff === 1 ? '' : 's'} overdue`, diffDays: diff, tone: 'red' };
+    }
+    if (diff === 0) {
+      return { state: 'due_today', label: 'Due Today', detail: 'Expected dispatch is today', diffDays: 0, tone: 'amber' };
+    }
+    const days = Math.abs(diff);
+    return { state: 'on_track', label: `On Track (${days}d left)`, detail: `${days} day${days === 1 ? '' : 's'} left`, diffDays: diff, tone: 'sky' };
+  }
+
+  return { state: 'no_date', label: '—', detail: 'Actual dispatch date missing', tone: 'neutral' };
+};
+
+const TIMING_TONE_CLASSES = {
+  emerald: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  teal: 'bg-teal-50 text-teal-700 border-teal-200',
+  sky: 'bg-sky-50 text-sky-700 border-sky-200',
+  amber: 'bg-amber-50 text-amber-700 border-amber-200',
+  red: 'bg-red-50 text-red-700 border-red-200',
+  neutral: 'bg-slate-50 text-slate-500 border-slate-200',
+};
+
+const DeliveryTimingBadge = ({ timing }) => {
+  if (!timing) return null;
+  const cls = TIMING_TONE_CLASSES[timing.tone] || TIMING_TONE_CLASSES.neutral;
+  const Icon = timing.tone === 'red'
+    ? AlertTriangle
+    : (timing.tone === 'emerald' || timing.tone === 'teal')
+      ? CheckCircle2
+      : Clock;
+  return (
+    <span
+      title={timing.detail}
+      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border leading-none whitespace-nowrap ${cls}`}
+    >
+      <Icon size={10} className="stroke-[2.5] shrink-0" />
+      {timing.label}
+    </span>
+  );
+};
 
 // A purchase_delivery_deletions log row, shaped like a lift row so the
 // History filters/search read it the same way. `_deleted` rows render as
@@ -101,6 +182,7 @@ const DeliveryTable = ({ transporters = [], user, godowns = [], groups = [], pro
   const [indentFilter, setIndentFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
   const [vendorFilter, setVendorFilter] = useState('');
+  const [timingFilter, setTimingFilter] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(100);
   const [selectedItems, setSelectedItems] = useState(new Set());
@@ -127,7 +209,7 @@ const DeliveryTable = ({ transporters = [], user, godowns = [], groups = [], pro
   );
 
   useEffect(() => { loadData(); }, []);
-  useEffect(() => { setCurrentPage(1); }, [searchTerm, indentFilter, productFilter, vendorFilter, activeSubTab, pageSize]);
+  useEffect(() => { setCurrentPage(1); }, [searchTerm, indentFilter, productFilter, vendorFilter, timingFilter, activeSubTab, pageSize]);
 
   const loadData = async () => {
     setLoading(true);
@@ -192,6 +274,26 @@ const DeliveryTable = ({ transporters = [], user, godowns = [], groups = [], pro
     return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
   }, [items]);
 
+  const getPendingExpDate = (item) =>
+    item.expected_dispatch_date || (item.planning_date ? String(item.planning_date).slice(0, 10) : '');
+
+  const getPendingTiming = (item) => {
+    const edit = rowEdits[item.item_id];
+    const actualDate = edit && edit.actual_date !== undefined ? edit.actual_date : (item.last_actual_date || '');
+    return getDeliveryTimingStatus(getPendingExpDate(item), actualDate, { isPending: true });
+  };
+
+  const getHistoryExpDate = (del) =>
+    del.expected_dispatch_date
+    || del.purchase_indent_items?.expected_dispatch_date
+    || (del.purchase_indent_items?.planning_date ? String(del.purchase_indent_items.planning_date).slice(0, 10) : '')
+    || (del.expected_delivery_date ? String(del.expected_delivery_date).slice(0, 10) : '');
+
+  const getHistoryTiming = (del) => {
+    if (del._deleted) return null;
+    return getDeliveryTimingStatus(getHistoryExpDate(del), del.delivery_date, { isPending: false });
+  };
+
   const filteredItems = useMemo(() => {
     const term = searchTerm.toLowerCase();
     return items.filter(item => {
@@ -200,14 +302,15 @@ const DeliveryTable = ({ transporters = [], user, godowns = [], groups = [], pro
       const matchProduct = !productFilter || String(item.product_id) === productFilter;
       const itemVendorId = item.approved_vendor_id || item.item_vendor?.vendor_id || item.vendor_id;
       const matchVendor = !vendorFilter || String(itemVendorId) === vendorFilter;
+      const matchTiming = !timingFilter || getPendingTiming(item).state === timingFilter;
       const pName = item.products?.name?.toLowerCase() || '';
       const vName = (item.approved_vendor?.name || item.item_vendor?.name || '').toLowerCase();
       const iNum = (indent.indent_number || '').toLowerCase();
       const gName = getGroupNameFromItem(item, groups);
       const matchSearch = !term || iNum.includes(term) || pName.includes(term) || (gName && gName !== '—' && gName.toLowerCase().includes(term)) || vName.includes(term);
-      return matchIndent && matchProduct && matchVendor && matchSearch;
+      return matchIndent && matchProduct && matchVendor && matchTiming && matchSearch;
     });
-  }, [items, indentFilter, productFilter, vendorFilter, searchTerm, groups]);
+  }, [items, indentFilter, productFilter, vendorFilter, timingFilter, searchTerm, groups, rowEdits]);
 
   const filteredHistoryItems = useMemo(() => {
     const term = searchTerm.toLowerCase();
@@ -218,20 +321,23 @@ const DeliveryTable = ({ transporters = [], user, godowns = [], groups = [], pro
       const matchProduct = !productFilter || pName === productFilter || String(h.purchase_indent_items?.product_id) === productFilter;
       const tName = h.transporters?.name || '';
       const matchVendor = !vendorFilter || tName === vendorFilter;
+      const matchTiming = !timingFilter || (!h._deleted && getHistoryTiming(h)?.state === timingFilter);
       const vName = (h.purchase_indent_items?.approved_vendor?.name || h.purchase_indent_items?.item_vendor?.name || '').toLowerCase();
       const iNum = indent.indent_number || h.lifting_number || '';
       const gName = getGroupNameFromItem(h, groups) || getGroupNameFromItem(h.purchase_indent_items, groups);
       const matchSearch = !term || iNum.toLowerCase().includes(term) || pName.toLowerCase().includes(term) || (gName && gName !== '—' && gName.toLowerCase().includes(term)) || vName.toLowerCase().includes(term) || tName.toLowerCase().includes(term);
-      return matchIndent && matchProduct && matchVendor && matchSearch;
+      return matchIndent && matchProduct && matchVendor && matchTiming && matchSearch;
     });
-  }, [historyItems, indentFilter, productFilter, vendorFilter, searchTerm, groups]);
+  }, [historyItems, indentFilter, productFilter, vendorFilter, timingFilter, searchTerm, groups]);
 
   const currentList = activeSubTab === 'pending' ? filteredItems : filteredHistoryItems;
-  const totalPages = Math.max(1, Math.ceil(currentList.length / pageSize));
+  const pageSizeOptions = getPageSizeOptions(currentList.length, PAGE_SIZE_OPTIONS);
+  const effectivePageSize = resolvePageSize(pageSize, currentList.length, PAGE_SIZE_OPTIONS);
+  const totalPages = Math.max(1, Math.ceil(currentList.length / effectivePageSize));
   const currentPageItems = useMemo(() => {
-    const start = (currentPage - 1) * pageSize;
-    return currentList.slice(start, start + pageSize);
-  }, [currentList, currentPage, pageSize]);
+    const start = (currentPage - 1) * effectivePageSize;
+    return currentList.slice(start, start + effectivePageSize);
+  }, [currentList, currentPage, effectivePageSize]);
 
   const getRowVal = (itemId, field, defaultVal = '') => {
     const edit = rowEdits[itemId];
@@ -762,6 +868,7 @@ const DeliveryTable = ({ transporters = [], user, godowns = [], groups = [], pro
     setIndentFilter('');
     setProductFilter('');
     setVendorFilter('');
+    setTimingFilter('');
   };
 
   const renderStatusBadge = (status) => {
@@ -840,6 +947,7 @@ const DeliveryTable = ({ transporters = [], user, godowns = [], groups = [], pro
             const destGodownName = destGodown?.name || '';
 
             const expDeliveryDate = getRowVal(item.item_id, 'exp_date', item.planning_date || '');
+            const timing = getPendingTiming(item);
 
             return (
               <div
@@ -858,10 +966,11 @@ const DeliveryTable = ({ transporters = [], user, godowns = [], groups = [], pro
                       className="w-4 h-4 rounded border-slate-300 text-primary focus:ring-primary cursor-pointer shrink-0 mt-0.5"
                     />
                     <div className="flex flex-col gap-1">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200 leading-none">
                           <Clock size={10} className="stroke-[2.5]" /> Pending Dispatch
                         </span>
+                        <DeliveryTimingBadge timing={timing} />
                       </div>
                       <div className="text-sm sm:text-base font-bold text-slate-900 tracking-tight leading-tight">
                         {indent.indent_number || '—'}
@@ -1264,6 +1373,8 @@ const DeliveryTable = ({ transporters = [], user, godowns = [], groups = [], pro
               : isInTransit
                 ? 'border-l-4 border-l-blue-500'
                 : 'border-l-4 border-l-amber-500';
+            const expDispatchDate = getHistoryExpDate(del);
+            const timing = getHistoryTiming(del);
 
             return (
               <div
@@ -1281,16 +1392,23 @@ const DeliveryTable = ({ transporters = [], user, godowns = [], groups = [], pro
                       className="w-4 h-4 rounded border-slate-300 text-primary focus:ring-primary cursor-pointer shrink-0 mt-0.5"
                     />
                     <div className="flex flex-col gap-1">
-                      <div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         {renderStatusBadge(del.status)}
+                        <DeliveryTimingBadge timing={timing} />
                       </div>
                       <div className="text-sm sm:text-base font-bold text-slate-900 tracking-tight leading-tight">
                         {del.lifting_number || '—'}
                       </div>
                       <div className="flex items-center gap-1 text-[11px] text-slate-500 font-medium whitespace-nowrap leading-none">
                         <Calendar size={11} className="text-slate-400 shrink-0" />
-                        <span>Exp Delivery: {del.expected_delivery_date ? format(new Date(del.expected_delivery_date), 'dd MMM yyyy') : (del.delivery_date ? format(new Date(del.delivery_date), 'dd MMM yyyy') : '—')}</span>
+                        <span>Dispatch: {del.delivery_date ? format(new Date(del.delivery_date), 'dd MMM yyyy') : '—'}</span>
                       </div>
+                      {expDispatchDate && (
+                        <div className="flex items-center gap-1 text-[11px] text-slate-400 font-medium whitespace-nowrap leading-none">
+                          <Clock size={11} className="text-slate-400 shrink-0" />
+                          <span>Exp Dispatch: {format(new Date(expDispatchDate), 'dd MMM yyyy')}</span>
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -1463,7 +1581,12 @@ const DeliveryTable = ({ transporters = [], user, godowns = [], groups = [], pro
           </button>
           <button
             type="button"
-            onClick={() => { setActiveSubTab('history'); setCurrentPage(1); setSelectedItems(new Set()); }}
+            onClick={() => {
+              setActiveSubTab('history');
+              setCurrentPage(1);
+              setSelectedItems(new Set());
+              if (timingFilter === 'due_today' || timingFilter === 'on_track') setTimingFilter('');
+            }}
             className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all flex items-center gap-1.5 ${activeSubTab === 'history'
               ? 'bg-primary/10 text-primary'
               : 'text-slate-500 hover:bg-slate-50 hover:text-slate-700'
@@ -1534,7 +1657,21 @@ const DeliveryTable = ({ transporters = [], user, godowns = [], groups = [], pro
           />
         )}
 
-        {(searchTerm || indentFilter || productFilter || vendorFilter) && (
+        <select
+          value={timingFilter}
+          onChange={e => setTimingFilter(e.target.value)}
+          className="h-9 px-2.5 rounded-md border border-slate-200 bg-white text-xs text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/30 shrink-0 min-w-[135px] max-w-[175px]"
+        >
+          <option value="">-- All Timing --</option>
+          <option value="on_time">On Time</option>
+          <option value="early">Early</option>
+          {activeSubTab === 'pending' && <option value="due_today">Due Today</option>}
+          {activeSubTab === 'pending' && <option value="on_track">On Track</option>}
+          <option value="delayed">Delayed</option>
+          <option value="no_date">No Exp. Date</option>
+        </select>
+
+        {(searchTerm || indentFilter || productFilter || vendorFilter || timingFilter) && (
           <Button
             variant="outline"
             size="sm"
@@ -1684,6 +1821,7 @@ const DeliveryTable = ({ transporters = [], user, godowns = [], groups = [], pro
                     <th className="text-center px-3 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider whitespace-nowrap">Pkg/Bag</th>
                     <th className="text-center px-3 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider min-w-[130px] whitespace-nowrap">Expected Dispatch Date</th>
                     <th className="text-center px-3 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider min-w-[130px] whitespace-nowrap">Actual Date</th>
+                    <th className="text-center px-3 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider min-w-[120px] whitespace-nowrap">Delivery Timing</th>
                     <th className="text-center px-3 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider min-w-[100px] whitespace-nowrap">Dispatch Unit</th>
                     <th className="text-center px-3 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider min-w-[100px] whitespace-nowrap">Dispatch Qty</th>
                     <th className="text-center px-3 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider min-w-[100px] whitespace-nowrap">Dispatch in BAG</th>
@@ -1699,7 +1837,7 @@ const DeliveryTable = ({ transporters = [], user, godowns = [], groups = [], pro
                 <tbody className="divide-y divide-slate-100">
                   {currentList.length === 0 && (
                     <tr>
-                      <td colSpan={canModify ? 24 : 23} className="p-12 text-center text-slate-400">
+                      <td colSpan={canModify ? 25 : 24} className="p-12 text-center text-slate-400">
                         <ShoppingCart size={36} className="mx-auto mb-2 text-slate-300" />
                         <p className="text-sm font-medium">No approved deliveries available.</p>
                       </td>
@@ -1819,6 +1957,9 @@ const DeliveryTable = ({ transporters = [], user, godowns = [], groups = [], pro
                             className="h-8 text-xs min-w-[130px] bg-slate-50/50 border-slate-200"
                           />
                         </td>
+                        <td className="px-3 py-3 text-center whitespace-nowrap">
+                          <DeliveryTimingBadge timing={getPendingTiming(item)} />
+                        </td>
                         <td className="px-3 py-3 text-center">
                           <select
                             value={dispatchUnit}
@@ -1937,6 +2078,7 @@ const DeliveryTable = ({ transporters = [], user, godowns = [], groups = [], pro
                     <th className="text-center px-3 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider whitespace-nowrap">Driver No.</th>
                     <th className="text-center px-3 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider whitespace-nowrap">Vehicle No.</th>
                     <th className="text-center px-3 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider whitespace-nowrap">Expected Dispatch Date</th>
+                    <th className="text-center px-3 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider whitespace-nowrap">Delivery Timing</th>
                     <th className="text-center px-3 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider whitespace-nowrap">Status</th>
                     <th className="text-center px-3 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider whitespace-nowrap">Indent Type</th>
                     <th className="text-center px-3 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider whitespace-nowrap">Remarks</th>
@@ -1945,7 +2087,7 @@ const DeliveryTable = ({ transporters = [], user, godowns = [], groups = [], pro
                 <tbody className="divide-y divide-slate-100">
                   {currentList.length === 0 && (
                     <tr>
-                      <td colSpan={canModify ? 21 : 20} className="p-12 text-center text-slate-400">
+                      <td colSpan={canModify ? 22 : 21} className="p-12 text-center text-slate-400">
                         <ShoppingCart size={36} className="mx-auto mb-2 text-slate-300" />
                         <p className="text-sm font-medium">No delivery history found.</p>
                       </td>
@@ -1993,6 +2135,7 @@ const DeliveryTable = ({ transporters = [], user, godowns = [], groups = [], pro
                           <td className="px-3 py-3 text-center text-slate-700 whitespace-nowrap">
                             {del.purchase_indent_items?.rate != null ? `₹${Number(del.purchase_indent_items.rate).toFixed(2)}` : '—'}
                           </td>
+                          <td className="px-3 py-3 text-center text-slate-400">—</td>
                           <td className="px-3 py-3 text-center text-slate-400">—</td>
                           <td className="px-3 py-3 text-center text-slate-400">—</td>
                           <td className="px-3 py-3 text-center text-slate-400">—</td>
@@ -2085,7 +2228,13 @@ const DeliveryTable = ({ transporters = [], user, godowns = [], groups = [], pro
                           {del.vehicle_number || '—'}
                         </td>
                         <td className="px-3 py-3 text-center text-slate-600 whitespace-nowrap">
-                          {del.expected_dispatch_date ? format(new Date(del.expected_dispatch_date), 'dd/MM/yyyy') : '—'}
+                          {(() => {
+                            const expDate = getHistoryExpDate(del);
+                            return expDate ? format(new Date(expDate), 'dd/MM/yyyy') : '—';
+                          })()}
+                        </td>
+                        <td className="px-3 py-3 text-center whitespace-nowrap">
+                          <DeliveryTimingBadge timing={getHistoryTiming(del)} />
                         </td>
                         <td className="px-3 py-3 text-center whitespace-nowrap">
                           {renderStatusBadge(del.status)}
@@ -2109,16 +2258,16 @@ const DeliveryTable = ({ transporters = [], user, godowns = [], groups = [], pro
           <div className="flex items-center gap-2">
             <span className="text-xs text-slate-500">Rows per page:</span>
             <select
-              value={pageSize}
+              value={effectivePageSize}
               onChange={(e) => setPageSize(Number(e.target.value))}
               className="border border-slate-300 rounded-md px-2 py-1 focus:outline-none focus:border-primary bg-white font-medium text-xs shadow-sm"
             >
-              {PAGE_SIZE_OPTIONS.map((val) => (
+              {pageSizeOptions.map((val) => (
                 <option key={val} value={val}>{val}</option>
               ))}
             </select>
             <span className="text-xs text-slate-500 whitespace-nowrap">
-              {currentList.length > 0 ? (currentPage - 1) * pageSize + 1 : 0}-{Math.min(currentPage * pageSize, currentList.length)} of {currentList.length} items
+              {currentList.length > 0 ? (currentPage - 1) * effectivePageSize + 1 : 0}-{Math.min(currentPage * effectivePageSize, currentList.length)} of {currentList.length} items
             </span>
           </div>
 

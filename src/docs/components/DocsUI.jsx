@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter } from "@/components/ui/modal";
 import Pagination from "@/components/ui/pagination";
 import { DOCS_DATA_CHANGED_EVENT } from "../services/docsApi";
+import { resolvePageSize } from "@/lib/pagination";
 
 // ---------------------------------------------------------------------------
 // Data hooks
@@ -43,14 +44,18 @@ export const useDocsData = (loader, initial) => {
   return { data, loading, error, reload };
 };
 
-export const usePaged = (list, pageSize = 15) => {
+const DOCS_PAGE_SIZE_OPTIONS = [15, 25, 50, 100];
+
+export const usePaged = (list, initialPageSize = 15) => {
   const [page, setPage] = useState(1);
-  const totalPages = Math.max(1, Math.ceil(list.length / pageSize));
+  const [pageSize, setPageSize] = useState(initialPageSize);
+  const effectivePageSize = resolvePageSize(pageSize, list.length, DOCS_PAGE_SIZE_OPTIONS);
+  const totalPages = Math.max(1, Math.ceil(list.length / effectivePageSize));
   useEffect(() => {
     if (page > totalPages) setPage(1);
   }, [page, totalPages]);
-  const start = (page - 1) * pageSize;
-  const rows = useMemo(() => list.slice(start, start + pageSize), [list, start, pageSize]);
+  const start = (page - 1) * effectivePageSize;
+  const rows = useMemo(() => list.slice(start, start + effectivePageSize), [list, start, effectivePageSize]);
   return {
     rows,
     page,
@@ -61,8 +66,11 @@ export const usePaged = (list, pageSize = 15) => {
       totalPages,
       totalItems: list.length,
       startIndex: list.length === 0 ? 0 : start + 1,
-      endIndex: Math.min(start + pageSize, list.length),
+      endIndex: Math.min(start + effectivePageSize, list.length),
       onPageChange: (p) => setPage(Math.min(Math.max(1, p), totalPages)),
+      pageSize,
+      onPageSizeChange: setPageSize,
+      pageSizeOptions: DOCS_PAGE_SIZE_OPTIONS,
     },
   };
 };

@@ -298,7 +298,7 @@ const OrderTable = ({ orders, totalItems, loading, onEdit, onDelete, searchTerm,
                             <th className="text-center px-3 py-2 text-[10px] font-semibold text-slate-500 uppercase">Planned</th>
                             <th className="text-center px-3 py-2 text-[10px] font-semibold text-slate-500 uppercase">Dispatched</th>
                             <th className="text-center px-3 py-2 text-[10px] font-semibold text-slate-500 uppercase">Remaining</th>
-                            <th className="text-right px-3 py-2 text-[10px] font-semibold text-slate-500 uppercase">Unit Price</th>
+                            <th className="text-right px-3 py-2 text-[10px] font-semibold text-slate-500 uppercase">Unit Price (/KG)</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">

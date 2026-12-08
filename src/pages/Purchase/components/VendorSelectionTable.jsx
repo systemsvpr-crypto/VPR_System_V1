@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useOwnStockTotals, StockCell } from '@/components/ProductStockPanel';
 import ProductImsModal, { ImsButton } from '@/components/ProductImsModal';
-import { Search, Save, ShoppingCart, Clock, History, ChevronLeft, ChevronRight, Trash2, LayoutGrid, LayoutList, X, MessageCircle } from 'lucide-react';
+import { Search, Save, ShoppingCart, Clock, History, ChevronLeft, ChevronRight, ChevronDown, Trash2, LayoutGrid, LayoutList, X, MessageCircle, Calendar, Check, Package, User, Zap, ArrowRightLeft } from 'lucide-react';
 import { format } from 'date-fns';
 import toast from 'react-hot-toast';
 import { getAllIndentItemsForVendorSelection, updateVendorSelection, getPackagingSize, deleteIndentItem } from '../../../services/purchaseService';
@@ -15,6 +15,7 @@ import TableScrollSync from '@/components/TableScrollSync';
 import { useConfirm } from '@/hooks/useConfirm';
 import { sendVendorApprovalWhatsapp } from '../../../services/whatsappService';
 import { toWhatsappSafeName, formatWaNumber, stripGroupPrefix } from '@/lib/whatsappFormat';
+import { getPageSizeOptions, resolvePageSize } from '@/lib/pagination';
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
 
@@ -22,6 +23,18 @@ const STATUS_OPTIONS = [
   { value: 'Approved', label: 'Approved' },
   { value: 'Rejected', label: 'Reject' },
 ];
+
+const IndentTypeBadge = ({ processType }) => (
+  processType === 'direct' ? (
+    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] uppercase font-medium bg-amber-50 text-amber-700 border border-amber-100">
+      <Zap size={10} /> Direct
+    </span>
+  ) : (
+    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] uppercase font-medium bg-blue-50 text-blue-700 border border-blue-100">
+      <ArrowRightLeft size={10} /> Process
+    </span>
+  )
+);
 
 // Bag <-> Kg conversion. Qty is entered in whichever unit the row's Approve
 // Unit dropdown is set to (`fromUnit`, defaulting to the product's master
@@ -165,12 +178,14 @@ const VendorSelectionTable = ({ vendors, godowns = [], user, groups = [] }) => {
   const filteredItems = subTab === 'pending' ? pendingItems : historyItems;
   const isEmpty = filteredItems.length === 0;
 
-  const totalPages = Math.max(1, Math.ceil(filteredItems.length / pageSize));
+  const pageSizeOptions = getPageSizeOptions(filteredItems.length, PAGE_SIZE_OPTIONS);
+  const effectivePageSize = resolvePageSize(pageSize, filteredItems.length, PAGE_SIZE_OPTIONS);
+  const totalPages = Math.max(1, Math.ceil(filteredItems.length / effectivePageSize));
 
   const currentItems = useMemo(() => {
-    const start = (currentPage - 1) * pageSize;
-    return filteredItems.slice(start, start + pageSize);
-  }, [filteredItems, currentPage, pageSize]);
+    const start = (currentPage - 1) * effectivePageSize;
+    return filteredItems.slice(start, start + effectivePageSize);
+  }, [filteredItems, currentPage, effectivePageSize]);
 
   const getValue = useCallback((item, field) => {
     const edit = edits[item.item_id];
@@ -1123,16 +1138,16 @@ const VendorSelectionTable = ({ vendors, godowns = [], user, groups = [] }) => {
             <div className="flex items-center gap-2">
               <span className="text-xs text-slate-500">Rows per page:</span>
               <select
-                value={pageSize}
+                value={effectivePageSize}
                 onChange={(e) => setPageSize(Number(e.target.value))}
                 className="border border-slate-300 rounded-md px-2 py-1 focus:outline-none focus:border-primary bg-white font-medium text-xs shadow-sm"
               >
-                {PAGE_SIZE_OPTIONS.map((val) => (
+                {pageSizeOptions.map((val) => (
                   <option key={val} value={val}>{val}</option>
                 ))}
               </select>
               <span className="text-xs text-slate-500 whitespace-nowrap">
-                {filteredItems.length > 0 ? (currentPage - 1) * pageSize + 1 : 0}-{Math.min(currentPage * pageSize, filteredItems.length)} of {filteredItems.length} items
+                {filteredItems.length > 0 ? (currentPage - 1) * effectivePageSize + 1 : 0}-{Math.min(currentPage * effectivePageSize, filteredItems.length)} of {filteredItems.length} items
               </span>
             </div>
 

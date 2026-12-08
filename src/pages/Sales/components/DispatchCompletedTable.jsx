@@ -18,6 +18,7 @@ import { sanitizeQtyInput } from '@/lib/qty';
 import ProductImsModal from '@/components/ProductImsModal';
 import EditDispatchPlanModal from './EditDispatchPlanModal';
 import { useConfirm } from '@/hooks/useConfirm';
+import { getPageSizeOptions, resolvePageSize } from '@/lib/pagination';
 
 const PAGE_SIZE_OPTIONS = [50, 100, 200];
 
@@ -94,9 +95,12 @@ const DispatchCompletedTable = ({ searchTerm, onSearchChange, completeFilter, on
   const [productFilter, setProductFilter] = useState('');
 
   useEffect(() => {
-    loadPlans();
     loadStock();
   }, []);
+
+  useEffect(() => {
+    loadPlans();
+  }, [completeFilter]);
 
   useEffect(() => {
     setCurrentPage(1);
@@ -124,7 +128,12 @@ const DispatchCompletedTable = ({ searchTerm, onSearchChange, completeFilter, on
   const loadPlans = async () => {
     setLoading(true);
     try {
-      const data = await getAllDispatchPlans();
+      const statuses = completeFilter === 'pending'
+        ? ['Pending', 'Planned', 'Partially Dispatched']
+        : completeFilter === 'dispatch-done'
+          ? ['Dispatch Done', 'Partially Dispatched', 'Cancelled']
+          : null;
+      const data = await getAllDispatchPlans({ statuses });
       setPlans(data);
       const initial = {};
       data.forEach(plan => {
@@ -224,12 +233,14 @@ const DispatchCompletedTable = ({ searchTerm, onSearchChange, completeFilter, on
     });
   }, [plans, searchTerm, completeFilter, orderFilter, godownFilter, customerFilter, productFilter, godowns]);
 
-  const totalPages = Math.ceil(filteredPlans.length / pageSize);
+  const pageSizeOptions = getPageSizeOptions(filteredPlans.length, PAGE_SIZE_OPTIONS);
+  const effectivePageSize = resolvePageSize(pageSize, filteredPlans.length, PAGE_SIZE_OPTIONS);
+  const totalPages = Math.max(1, Math.ceil(filteredPlans.length / effectivePageSize));
 
   const currentPlans = useMemo(() => {
-    const start = (currentPage - 1) * pageSize;
-    return filteredPlans.slice(start, start + pageSize);
-  }, [filteredPlans, currentPage, pageSize]);
+    const start = (currentPage - 1) * effectivePageSize;
+    return filteredPlans.slice(start, start + effectivePageSize);
+  }, [filteredPlans, currentPage, effectivePageSize]);
 
   const toggleCheck = (planId, isDone) => {
     if (isDone) return;
@@ -1123,19 +1134,19 @@ const DispatchCompletedTable = ({ searchTerm, onSearchChange, completeFilter, on
         <div className="px-4 py-2.5 border-t border-royal-600/25 bg-blue-50 flex items-center justify-between gap-4 rounded-b-xl shrink-0">
             <div className="flex items-center gap-2">
               <select
-                value={pageSize}
+                value={effectivePageSize}
                 onChange={(e) => {
                   setPageSize(Number(e.target.value));
                   setCurrentPage(1);
                 }}
                 className="ring-1 ring-royal-600/25 rounded-xl px-2 py-1 focus:outline-none focus:ring-2 focus:ring-royal-500/30 bg-white font-medium text-xs md:text-sm"
               >
-                {PAGE_SIZE_OPTIONS.map((val) => (
+                {pageSizeOptions.map((val) => (
                   <option key={val} value={val}>{val}</option>
                 ))}
               </select>
               <span className="text-[10px] md:text-sm text-slate-600 whitespace-nowrap font-medium hidden sm:inline">
-                {filteredPlans.length > 0 ? ((currentPage - 1) * pageSize) + 1 : 0}-{Math.min(currentPage * pageSize, filteredPlans.length)} of {filteredPlans.length}
+                {filteredPlans.length > 0 ? ((currentPage - 1) * effectivePageSize) + 1 : 0}-{Math.min(currentPage * effectivePageSize, filteredPlans.length)} of {filteredPlans.length}
               </span>
             </div>
 

@@ -211,8 +211,7 @@ const UserModal = ({ isOpen, onClose, editingUser, users, onSuccess }) => {
           const updatedUserCompat = { ...currentUser, ...cleanUserData, Name: cleanUserData.full_name, Admin: (cleanUserData.role && USER_ROLES.slice(0, -1).some(r => r.toLowerCase() === cleanUserData.role.toLowerCase())) ? 'Yes' : 'No' };
           delete updatedUserCompat.password;
           delete updatedUserCompat.password_hash;
-          useAuthStore.getState().login(updatedUserCompat);
-          localStorage.setItem('user', JSON.stringify(updatedUserCompat));
+          useAuthStore.getState().updateUser(updatedUserCompat);
         }
       } else {
         await createUser(userData);

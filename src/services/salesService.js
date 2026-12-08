@@ -1,4 +1,4 @@
-import { supabase, fetchAllRows } from '../supabase';
+import { supabase, fetchAllRows, fetchAllRowsInChunks, fetchAllRowsWithCount, fetchRangeRowsWithCount } from '../supabase';
 import { voidTransaction as stockVoidTransaction } from './stockService';
 import { sendOrderConfirmationWhatsapp, sendDispatchConfirmationWhatsapp } from './whatsappService';
 import { getPackagingSize } from './purchaseService';
@@ -31,6 +31,55 @@ export const convertQtyFromMasterUnit = (qty, toUnit, product) => {
   if (masterUnit === 'bag' && targetUnit === 'kg') return amount * mux;
   if (masterUnit === 'kg' && targetUnit === 'bag') return mux > 0 ? amount / mux : amount;
   return amount;
+};
+
+/**
+ * Resolve the weight in KG used for pricing when unit_price is quoted per KG.
+ * Prefers raw KG input when available so partial-bag entries (e.g. 2 kg -> 0.07 bag)
+ * are billed on the exact KG entered; falls back to masterQty if packaging size is missing.
+ */
+export const getQtyInKgForPricing = (masterQty, product, rawUnit = null, rawQty = null) => {
+  const unit = (rawUnit || '').toLowerCase();
+  if (unit === 'kg' && rawQty !== null && rawQty !== undefined && rawQty !== '') {
+    return Number(rawQty) || 0;
+  }
+  const amount = Number(masterQty) || 0;
+  const masterUnit = (product?.unit || '').toLowerCase();
+  if (!masterUnit || masterUnit === 'kg') return amount;
+  const mux = getPackagingSize(product);
+  if (masterUnit === 'bag') return mux > 0 ? amount * mux : amount;
+  return amount;
+};
+
+/**
+ * Calculate line amount (₹) when unit_price is per KG.
+ */
+export const calcKgLineAmount = (unitPrice, masterQty, product, rawUnit = null, rawQty = null) => {
+  const rate = Number(unitPrice) || 0;
+  const kgQty = getQtyInKgForPricing(masterQty, product, rawUnit, rawQty);
+  return Math.round(rate * kgQty * 100) / 100;
+};
+
+const fetchProductsForItems = async (items = []) => {
+  const ids = [...new Set(items.map(i => i.product_id).filter(Boolean))];
+  if (ids.length === 0) return {};
+  const { data } = await supabase
+    .from('products')
+    .select('product_id, name, unit, mux')
+    .in('product_id', ids);
+  const map = {};
+  (data || []).forEach(p => { map[p.product_id] = p; });
+  return map;
+};
+
+const calcOrderTotalInKg = async (items = []) => {
+  const missingProd = items.some(i => i.product_id && !i.product && !i.products);
+  const prodMap = missingProd ? await fetchProductsForItems(items) : {};
+  const total = items.reduce((sum, item) => {
+    const product = item.product || item.products || prodMap[item.product_id] || null;
+    return sum + calcKgLineAmount(item.unit_price, item.quantity, product, item.Selected_Unit, item.sales_qty);
+  }, 0);
+  return Math.round(total * 100) / 100;
 };
 
 export const generateMultipleOrderNumbers = async (count) => {
@@ -132,6 +181,131 @@ export const getProductCurrentStockAndTransit = async (productIds) => {
   return { stockMap, transitMap, transitDateMap };
 };
 
+const formatOrders = (orders = []) => {
+  return orders.map(o => {
+    const items = (o.sales_order_items || []).map(i => ({
+      ...i,
+      dispatch_plans: (i.dispatch_plans || []).map(p => {
+        const { transactions, ...plan } = p;
+        const already_dispatched = (transactions || [])
+          .filter(t => !t.is_void)
+          .reduce((sum, t) => sum + Number(t.qty), 0);
+        return { ...plan, already_dispatched };
+      }),
+    }));
+    const computedTotal = items.length > 0
+      ? Math.round(
+          items.reduce((sum, i) => sum + calcKgLineAmount(i.unit_price, i.quantity, i.products, i.Selected_Unit, i.sales_qty), 0) * 100
+        ) / 100
+      : Number(o.total_amount || 0);
+    return {
+      ...o,
+      total_amount: computedTotal,
+      sales_order_items: items,
+    };
+  });
+};
+
+const isOrderFullyDispatchedServer = (order) => {
+  const items = order.sales_order_items || [];
+  if (items.length === 0) return false;
+  return items.every((item) => {
+    const effectiveQty = Math.max(0, Number(item.quantity || 0) - Number(item.cancelled_quantity || 0));
+    const totalDispatched = (item.dispatch_plans || [])
+      .filter((p) => p.dispatch_status !== 'Cancelled')
+      .reduce((sum, p) => sum + Number(p.already_dispatched || 0), 0);
+    return totalDispatched >= effectiveQty;
+  });
+};
+
+export const getOrdersPage = async ({
+  page = 1,
+  pageSize = 50,
+  search = '',
+  godownFilter = '',
+  typeFilter = '',
+  statusFilter = 'pending',
+  all = false,
+} = {}) => {
+  const safeSearch = (search || '').trim().replace(/[,()]/g, ' ').trim();
+
+  let matchingCustomerIds = [];
+  if (safeSearch) {
+    const custRows = await fetchAllRows(() => supabase
+      .from('customers')
+      .select('customer_id')
+      .ilike('name', `%${safeSearch}%`));
+    matchingCustomerIds = custRows.map((c) => c.customer_id).filter(Boolean);
+  }
+
+  let allowedOrderIds = null;
+  if (godownFilter) {
+    const itemRows = await fetchAllRows(() => supabase
+      .from('sales_order_items')
+      .select('order_id')
+      .eq('godown_id', godownFilter));
+    allowedOrderIds = [...new Set(itemRows.map((r) => r.order_id).filter(Boolean))];
+    if (allowedOrderIds.length === 0) {
+      return { data: [], total: 0 };
+    }
+  }
+
+  const buildQuery = () => {
+    let q = supabase
+      .from('sales_orders')
+      .select(`*, process_type, customers:customer_id(name),
+        sales_order_items(*, products:product_id(name, unit, mux), godowns:godown_id(name),
+          dispatch_plans(*, transactions(qty, is_void)))`, { count: 'exact' })
+      .order('created_at', { ascending: false });
+
+    if (typeFilter) {
+      q = q.eq('process_type', typeFilter);
+    }
+    if (safeSearch) {
+      const orParts = [`order_number.ilike.%${safeSearch}%`];
+      if (matchingCustomerIds.length > 0 && matchingCustomerIds.length <= 100) {
+        orParts.push(`customer_id.in.(${matchingCustomerIds.join(',')})`);
+      }
+      q = q.or(orParts.join(','));
+    }
+    if (allowedOrderIds && allowedOrderIds.length <= 150) {
+      q = q.in('order_id', allowedOrderIds);
+    }
+    return q;
+  };
+
+  const from = (Math.max(1, page) - 1) * pageSize;
+  const to = from + pageSize - 1;
+
+  // Direct DB range pagination when statusFilter === 'all' and godown filter fits in .in()
+  if (statusFilter === 'all' && (!allowedOrderIds || allowedOrderIds.length <= 150)) {
+    const res = all
+      ? await fetchAllRowsWithCount(buildQuery)
+      : await fetchRangeRowsWithCount(buildQuery, from, to);
+    return { data: formatOrders(res.data || []), total: res.count || 0 };
+  }
+
+  const rawOrders = (allowedOrderIds && allowedOrderIds.length > 150)
+    ? await fetchAllRowsInChunks(allowedOrderIds, (chunk) => buildQuery().in('order_id', chunk))
+    : await fetchAllRows(buildQuery);
+
+  let formatted = formatOrders(rawOrders);
+  if (allowedOrderIds && allowedOrderIds.length > 150) {
+    formatted.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+  }
+
+  if (statusFilter === 'completed') {
+    formatted = formatted.filter(isOrderFullyDispatchedServer);
+  } else if (statusFilter === 'pending' && !safeSearch) {
+    formatted = formatted.filter((o) => !isOrderFullyDispatchedServer(o));
+  }
+
+  return {
+    data: all ? formatted : formatted.slice(from, to + 1),
+    total: formatted.length,
+  };
+};
+
 export const getAllOrders = async () => {
   // One round-trip instead of three: dispatch_plans and their transactions
   // are pulled in the same nested select as the orders/items themselves
@@ -144,28 +318,16 @@ export const getAllOrders = async () => {
   const orders = await fetchAllRows(() => supabase
     .from('sales_orders')
     .select(`*, process_type, customers:customer_id(name),
-      sales_order_items(*, products:product_id(name, unit), godowns:godown_id(name),
+      sales_order_items(*, products:product_id(name, unit, mux), godowns:godown_id(name),
         dispatch_plans(*, transactions(qty, is_void)))`)
     .order('created_at', { ascending: false }));
   if (!orders || orders.length === 0) return [];
 
-  return orders.map(o => ({
-    ...o,
-    sales_order_items: (o.sales_order_items || []).map(i => ({
-      ...i,
-      dispatch_plans: (i.dispatch_plans || []).map(p => {
-        const { transactions, ...plan } = p;
-        const already_dispatched = (transactions || [])
-          .filter(t => !t.is_void)
-          .reduce((sum, t) => sum + Number(t.qty), 0);
-        return { ...plan, already_dispatched };
-      }),
-    })),
-  }));
+  return formatOrders(orders);
 };
 
 export const createOrder = async ({ order_date, order_number, customer_id, items, created_by, process_type, notify_customer = true }) => {
-  const total = items.reduce((sum, item) => sum + (Number(item.unit_price) || 0) * (Number(item.quantity) || 0), 0);
+  const total = await calcOrderTotalInKg(items);
 
   const { data: order, error: orderErr } = await supabase
     .from('sales_orders')
@@ -218,7 +380,7 @@ export const createOrder = async ({ order_date, order_number, customer_id, items
 // Planning later. Failures are returned (not thrown) so the caller can
 // surface them without losing the order that was otherwise created fine.
 export const createDirectOrder = async ({ order_date, order_number, customer_id, items, created_by, notify_customer = true }) => {
-  const total = items.reduce((sum, item) => sum + (Number(item.unit_price) || 0) * (Number(item.quantity) || 0), 0);
+  const total = await calcOrderTotalInKg(items);
 
   const { data: order, error: orderErr } = await supabase
     .from('sales_orders')
@@ -401,7 +563,7 @@ const notifyOrderConfirmation = async (customer_id, items, order_date) => {
 };
 
 export const updateOrder = async (order_id, { order_date, order_number, customer_id, items, process_type, notify_customer = false }) => {
-  const total = items.reduce((sum, item) => sum + (Number(item.unit_price) || 0) * (Number(item.quantity) || 0), 0);
+  const total = await calcOrderTotalInKg(items);
 
   const updateFields = { order_date, order_number, customer_id, total_amount: total };
   if (process_type) updateFields.process_type = process_type;
@@ -545,7 +707,7 @@ export const getSkipDeliveredItems = async () => {
         order_number, order_date, process_type, created_by, customer_id,
         customers:customer_id(name)
       ),
-      products:product_id(name, unit)
+      products:product_id(name, unit, mux)
     `)
     .eq('sales_orders.process_type', 'skip_delivered')
     .order('created_at', { ascending: false }));
@@ -596,27 +758,38 @@ export const getSkipDeliveredItems = async () => {
     });
 };
 
-export const getAllDispatchPlans = async () => {
-  const data = await fetchAllRows(() => supabase
-    .from('dispatch_plans')
-    .select(`
-      *,
-      sales_order_items!inner(
-        item_id,
-        product_id,
-        quantity,
-        godown_id,
-        products:product_id(name, unit, mux),
+export const getAllDispatchPlans = async ({ statuses = null, informAfterDispatch = null } = {}) => {
+  const data = await fetchAllRows(() => {
+    let q = supabase
+      .from('dispatch_plans')
+      .select(`
+        *,
+        sales_order_items!inner(
+          item_id,
+          product_id,
+          quantity,
+          godown_id,
+          products:product_id(name, unit, mux),
+          godowns:godown_id(name),
+          sales_orders!inner(
+            order_number, order_date, process_type,
+            customers:customer_id(name)
+          )
+        ),
         godowns:godown_id(name),
-        sales_orders!inner(
-          order_number, order_date, process_type,
-          customers:customer_id(name)
-        )
-      ),
-      godowns:godown_id(name),
-      users:created_by(full_name)
-    `)
-    .order('created_at', { ascending: false }));
+        users:created_by(full_name)
+      `)
+      .order('created_at', { ascending: false });
+    if (Array.isArray(statuses) && statuses.length > 0) {
+      q = q.in('dispatch_status', statuses);
+    }
+    if (informAfterDispatch === 'informed') {
+      q = q.eq('inform_after_dispatch', 'Informed');
+    } else if (informAfterDispatch === 'pending') {
+      q = q.or('inform_after_dispatch.is.null,inform_after_dispatch.neq.Informed');
+    }
+    return q;
+  });
 
   const plansData = data || [];
   const planIds = plansData.map(p => p.plan_id).filter(Boolean);
@@ -1077,7 +1250,18 @@ export const updatePendingDispatchOrderItem = async ({
   if (product_id) itemUpdates.product_id = product_id;
   if (quantity != null) {
     itemUpdates.quantity = Number(quantity);
-    itemUpdates.sales_qty = Number(quantity);
+    let targetProd = null;
+    if (product_id) {
+      const { data: prodRow } = await supabase
+        .from('products')
+        .select('product_id, name, unit, mux')
+        .eq('product_id', product_id)
+        .maybeSingle();
+      targetProd = prodRow;
+    }
+    itemUpdates.sales_qty = unit && targetProd
+      ? roundQty(convertQtyFromMasterUnit(Number(quantity), unit, targetProd))
+      : Number(quantity);
   }
   if (unit) {
     itemUpdates.Selected_Unit = unit;
@@ -1091,16 +1275,13 @@ export const updatePendingDispatchOrderItem = async ({
     .eq('item_id', item_id);
   if (itemErr) throw itemErr;
 
-  // 3. Recalculate order total_amount
+  // 3. Recalculate order total_amount (unit_price is per KG)
   if (order_id) {
     const { data: allItems } = await supabase
       .from('sales_order_items')
-      .select('quantity, unit_price')
+      .select('quantity, unit_price, Selected_Unit, sales_qty, products:product_id(name, unit, mux)')
       .eq('order_id', order_id);
-    const newTotal = (allItems || []).reduce(
-      (sum, it) => sum + (Number(it.quantity) || 0) * (Number(it.unit_price) || 0),
-      0
-    );
+    const newTotal = await calcOrderTotalInKg(allItems || []);
     await supabase.from('sales_orders').update({ total_amount: newTotal }).eq('order_id', order_id);
   }
 };
@@ -1884,4 +2065,55 @@ export const cancelOrderItems = async (order_id, items, reason, user_id) => {
   }
 
   return results;
+};
+
+/**
+ * Total ordered qty per product that has not yet been dispatched (i.e. stock
+ * has not yet been deducted via an active OUT_GODOWN transaction).
+ * Used while placing a new order so users can see how much of current stock
+ * is already committed to pending / undispatched orders.
+ */
+export const getUndispatchedOrderQtyByProduct = async (excludeOrderId = null) => {
+  const items = await fetchAllRows(() =>
+    supabase
+      .from('sales_order_items')
+      .select(`
+        order_id,
+        product_id,
+        quantity,
+        cancelled_quantity,
+        sales_orders!inner(is_void, process_type),
+        dispatch_plans(
+          dispatch_status,
+          transactions(qty, is_void)
+        )
+      `)
+  );
+
+  const byProduct = {};
+  for (const item of items || []) {
+    if (excludeOrderId && String(item.order_id) === String(excludeOrderId)) continue;
+    if (item.sales_orders?.is_void) continue;
+    if (item.sales_orders?.process_type === 'skip_delivered') continue;
+
+    const effectiveQty = Math.max(0, Number(item.quantity || 0) - Number(item.cancelled_quantity || 0));
+    if (effectiveQty <= 0) continue;
+
+    const dispatchedQty = (item.dispatch_plans || [])
+      .filter((p) => p.dispatch_status !== 'Cancelled')
+      .reduce(
+        (sum, p) =>
+          sum +
+          (p.transactions || [])
+            .filter((t) => !t.is_void)
+            .reduce((tSum, t) => tSum + Number(t.qty || 0), 0),
+        0
+      );
+
+    const undispatchedQty = roundQty(Math.max(0, effectiveQty - dispatchedQty));
+    if (undispatchedQty > 0) {
+      byProduct[item.product_id] = roundQty((byProduct[item.product_id] || 0) + undispatchedQty);
+    }
+  }
+  return byProduct;
 };

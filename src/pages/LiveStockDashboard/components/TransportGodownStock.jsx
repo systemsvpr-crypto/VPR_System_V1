@@ -1,9 +1,10 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Truck, Package, Search, BarChart3, Loader2 } from 'lucide-react';
+import { Truck, Package, Search, Loader2, ChevronLeft, ChevronRight } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { getAawakDeliveries } from '../../../services/purchaseService';
 import { Input } from '@/components/ui/input';
 import TableScrollSync from '@/components/TableScrollSync';
+import { getPageSizeOptions, resolvePageSize } from '@/lib/pagination';
 
 const naturalCompare = (a, b) => {
   const numsA = String(a).match(/\d+(\.\d+)?/g)?.map(Number) || [];
@@ -22,6 +23,12 @@ const TransportGodownStock = () => {
   const [deliveries, setDeliveries] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery]);
 
   useEffect(() => {
     loadData();
@@ -101,6 +108,15 @@ const TransportGodownStock = () => {
       });
     });
   }, [sortedProducts, sortedTransporters, matrix, searchQuery]);
+
+  const pageSizeOptions = getPageSizeOptions(filteredProducts.length, [50, 100, 200]);
+  const effectivePageSize = resolvePageSize(pageSize, filteredProducts.length, [50, 100, 200]);
+  const totalPages = Math.max(1, Math.ceil(filteredProducts.length / effectivePageSize));
+  const safeCurrentPage = Math.min(currentPage, totalPages);
+  const paginatedProducts = useMemo(() => {
+    const start = (safeCurrentPage - 1) * effectivePageSize;
+    return filteredProducts.slice(start, start + effectivePageSize);
+  }, [filteredProducts, safeCurrentPage, effectivePageSize]);
 
   if (loading) {
     return (
@@ -210,7 +226,7 @@ const TransportGodownStock = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filteredProducts.map((prodName) => {
+              {paginatedProducts.map((prodName) => {
                 const meta = productMeta.get(prodName) || {};
                 let rowTotal = 0;
                 const transporterQtys = sortedTransporters.map((transporterName) => {
@@ -274,6 +290,46 @@ const TransportGodownStock = () => {
             )}
           </table>
         </TableScrollSync>
+        {filteredProducts.length > 0 && (
+          <div className="px-4 py-2.5 border-t border-slate-200 bg-blue-50 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-2">
+              <select
+                value={effectivePageSize}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value));
+                  setCurrentPage(1);
+                }}
+                className="ring-1 ring-slate-200 rounded-xl px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-500/30 bg-white font-medium text-xs md:text-sm"
+              >
+                {pageSizeOptions.map((val) => (
+                  <option key={val} value={val}>{val}</option>
+                ))}
+              </select>
+              <span className="text-[10px] md:text-sm text-slate-600 whitespace-nowrap font-medium hidden sm:inline">
+                {(safeCurrentPage - 1) * effectivePageSize + 1}-{Math.min(safeCurrentPage * effectivePageSize, filteredProducts.length)} of {filteredProducts.length}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 md:gap-4 text-slate-700">
+              <button
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                disabled={safeCurrentPage === 1}
+                className="p-1.5 md:px-2 md:py-1 ring-1 ring-slate-200 rounded-xl bg-white disabled:opacity-50 disabled:cursor-not-allowed hover:bg-slate-50 transition flex items-center justify-center text-primary"
+              >
+                <ChevronLeft size={16} strokeWidth={2.5} />
+              </button>
+              <div className="flex items-center text-xs md:text-sm font-semibold text-slate-600">
+                {safeCurrentPage} / {totalPages}
+              </div>
+              <button
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                disabled={safeCurrentPage === totalPages}
+                className="p-1.5 md:px-2 md:py-1 ring-1 ring-slate-200 rounded-xl bg-white disabled:opacity-50 disabled:cursor-not-allowed hover:bg-slate-50 transition flex items-center justify-center text-primary"
+              >
+                <ChevronRight size={16} strokeWidth={2.5} />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

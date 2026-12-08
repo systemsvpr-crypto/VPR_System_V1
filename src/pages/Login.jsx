@@ -40,7 +40,6 @@ const Login = () => {
       delete userForStore.password_hash;
       delete userForStore.password;
 
-      localStorage.setItem('user', JSON.stringify(userForStore));
       login(userForStore);
 
       navigate(`/${PAGES[0].id}`, { replace: true });

@@ -1,5 +1,90 @@
-import { supabase, fetchAllRows } from '../supabase';
+import { supabase, fetchAllRows, fetchAllRowsInChunks, fetchRangeRowsWithCount } from '../supabase';
 import { normalizeGroupKey } from '../lib/productGrouping';
+
+export const getGroupDropdownOptions = async () => {
+  return fetchAllRows(() => supabase
+    .from('product_groups')
+    .select('group_id, group_name')
+    .order('group_name', { ascending: true }));
+};
+
+export const getGroupsPage = async ({ page = 1, pageSize = 50, search = '' } = {}) => {
+  const from = (Math.max(1, page) - 1) * pageSize;
+  const to = from + pageSize - 1;
+  const safeSearch = (search || '').trim().replace(/[,()]/g, ' ').trim();
+
+  let matchingGroupIds = [];
+  if (safeSearch) {
+    const prodMatches = await fetchAllRows(() => supabase
+      .from('products')
+      .select('group_id')
+      .not('group_id', 'is', null)
+      .ilike('name', `%${safeSearch}%`));
+    matchingGroupIds = [...new Set(prodMatches.map((p) => p.group_id).filter(Boolean))];
+  }
+
+  const buildQuery = () => {
+    let q = supabase
+      .from('product_groups')
+      .select('*', { count: 'exact' })
+      .order('group_name', { ascending: true });
+    if (safeSearch) {
+      const orParts = [`group_name.ilike.%${safeSearch}%`];
+      if (matchingGroupIds.length > 0 && matchingGroupIds.length <= 100) {
+        orParts.push(`group_id.in.(${matchingGroupIds.join(',')})`);
+      }
+      q = q.or(orParts.join(','));
+    }
+    return q;
+  };
+
+  const { data: groups, count } = await fetchRangeRowsWithCount(buildQuery, from, to);
+  const groupIds = (groups || []).map((g) => g.group_id).filter(Boolean);
+  if (groupIds.length === 0) {
+    return { data: [], total: count || 0 };
+  }
+
+  const [members, linkedProducts] = await Promise.all([
+    groupIds.length <= 150
+      ? fetchAllRows(() => supabase.from('product_group_members').select('*, products:product_id(name, unit)').in('group_id', groupIds))
+      : fetchAllRowsInChunks(groupIds, (chunk) => supabase.from('product_group_members').select('*, products:product_id(name, unit)').in('group_id', chunk)),
+    groupIds.length <= 150
+      ? fetchAllRows(() => supabase.from('products').select('product_id, name, unit, group_id').in('group_id', groupIds))
+      : fetchAllRowsInChunks(groupIds, (chunk) => supabase.from('products').select('product_id, name, unit, group_id').in('group_id', chunk)),
+  ]);
+
+  const memberMap = {};
+  for (const m of members || []) {
+    if (!memberMap[m.group_id]) memberMap[m.group_id] = [];
+    memberMap[m.group_id].push({
+      id: m.id,
+      product_id: m.product_id,
+      product_name: m.products?.name || 'Unknown',
+      unit: m.products?.unit || '',
+    });
+  }
+
+  const linkedMap = {};
+  for (const p of linkedProducts || []) {
+    if (!linkedMap[p.group_id]) linkedMap[p.group_id] = [];
+    linkedMap[p.group_id].push({
+      id: `auto-${p.product_id}`,
+      product_id: p.product_id,
+      product_name: p.name || 'Unknown',
+      unit: p.unit || '',
+    });
+  }
+
+  const hydrated = (groups || []).map((g) => {
+    const manualMembers = memberMap[g.group_id] || [];
+    const linked = linkedMap[g.group_id] || [];
+    const linkedIds = new Set(linked.map((p) => p.product_id));
+    const allProducts = [...linked, ...manualMembers.filter((m) => !linkedIds.has(m.product_id))];
+    return { ...g, members: manualMembers, allProducts };
+  });
+
+  return { data: hydrated, total: count || 0 };
+};
 
 export const getAllGroups = async () => {
   const { data: groups, error: groupErr } = await supabase

@@ -1,25 +1,60 @@
-import { supabase } from '../supabase';
+import { supabase, fetchAllRows, fetchRangeRowsWithCount } from '../supabase';
+
+export const getCustomersPage = async ({ page = 1, pageSize = 50, search = '', rankFilter = 'all', matchingRankIds = [] } = {}) => {
+  const from = (Math.max(1, page) - 1) * pageSize;
+  const to = from + pageSize - 1;
+  const safeSearch = (search || '').trim().replace(/[,()]/g, ' ').trim();
+
+  const buildQuery = (withRanksJoin = true) => {
+    const selectStr = withRanksJoin ? '*, ranks(rank_id, rank_name)' : '*';
+    let q = supabase.from('customers').select(selectStr, { count: 'exact' }).order('name', { ascending: true });
+    if (rankFilter && rankFilter !== 'all') {
+      q = q.eq('rank_id', rankFilter);
+    }
+    if (safeSearch) {
+      const orParts = [
+        `name.ilike.%${safeSearch}%`,
+        `location.ilike.%${safeSearch}%`,
+        `phone_number.ilike.%${safeSearch}%`,
+        `email.ilike.%${safeSearch}%`,
+        `gst_number.ilike.%${safeSearch}%`,
+        `crm_follow_up.ilike.%${safeSearch}%`,
+      ];
+      if (matchingRankIds.length > 0 && matchingRankIds.length <= 100) {
+        orParts.push(`rank_id.in.(${matchingRankIds.join(',')})`);
+      }
+      q = q.or(orParts.join(','));
+    }
+    return q;
+  };
+
+  try {
+    const { data, count } = await fetchRangeRowsWithCount(() => buildQuery(true), from, to);
+    return { data: data || [], total: count || 0 };
+  } catch {
+    const { data, count } = await fetchRangeRowsWithCount(() => buildQuery(false), from, to);
+    return { data: data || [], total: count || 0 };
+  }
+};
 
 export const getAllCustomers = async () => {
-  const { data, error } = await supabase
-    .from('customers')
-    .select(`
-      *,
-      ranks (
-        rank_id,
-        rank_name
-      )
-    `)
-    .order('name', { ascending: true });
-  if (error) {
-    const fallback = await supabase
+  try {
+    return await fetchAllRows(() => supabase
+      .from('customers')
+      .select(`
+        *,
+        ranks (
+          rank_id,
+          rank_name
+        )
+      `)
+      .order('name', { ascending: true }));
+  } catch {
+    return fetchAllRows(() => supabase
       .from('customers')
       .select('*')
-      .order('name', { ascending: true });
-    if (fallback.error) throw error;
-    return fallback.data || [];
+      .order('name', { ascending: true }));
   }
-  return data || [];
 };
 
 export const createCustomer = async ({ name, location, phone_number, email, gst_number, crm_follow_up, rank_id }) => {

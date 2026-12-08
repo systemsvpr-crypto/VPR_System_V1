@@ -9,13 +9,15 @@ import { getAllDispatchPlans, batchUpdateInformAfterDispatch } from '../../../se
 import { Button } from '@/components/ui/button';
 import Pagination from '@/components/ui/pagination';
 import TableScrollSync from '@/components/TableScrollSync';
+import { resolvePageSize } from '@/lib/pagination';
 
-const ITEMS_PER_PAGE = 10;
+const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
 
 const InformAfterDispatchTable = ({ searchTerm, afterFilter, onSave }) => {
   const [plans, setPlans] = useState([]);
   const [loading, setLoading] = useState(true);
   const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(PAGE_SIZE_OPTIONS[0]);
   const [viewMode, setViewMode] = useState(() => localStorage.getItem('sales_inform_view_mode') || 'card');
   const handleViewModeChange = (mode) => {
     setViewMode(mode);
@@ -28,18 +30,20 @@ const InformAfterDispatchTable = ({ searchTerm, afterFilter, onSave }) => {
 
   useEffect(() => {
     loadPlans();
-  }, []);
+  }, [afterFilter]);
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, afterFilter]);
+  }, [searchTerm, afterFilter, pageSize]);
 
   const loadPlans = async () => {
     setLoading(true);
     try {
-      const data = await getAllDispatchPlans();
-      const done = data.filter(plan => plan.dispatch_status === 'Dispatch Done' || plan.dispatch_status === 'Partially Dispatched');
-      setPlans(done);
+      const data = await getAllDispatchPlans({
+        statuses: ['Dispatch Done', 'Partially Dispatched'],
+        informAfterDispatch: afterFilter === 'informed' ? 'informed' : afterFilter === 'pending' ? 'pending' : null,
+      });
+      setPlans(data);
     } catch (err) {
       toast.error('Failed to load dispatch plans');
       setPlans([]);
@@ -66,12 +70,13 @@ const InformAfterDispatchTable = ({ searchTerm, afterFilter, onSave }) => {
     return result;
   }, [plans, searchTerm, afterFilter]);
 
-  const totalPages = Math.ceil(filteredPlans.length / ITEMS_PER_PAGE);
+  const effectivePageSize = resolvePageSize(pageSize, filteredPlans.length, PAGE_SIZE_OPTIONS);
+  const totalPages = Math.max(1, Math.ceil(filteredPlans.length / effectivePageSize));
 
   const currentPlans = useMemo(() => {
-    const start = (currentPage - 1) * ITEMS_PER_PAGE;
-    return filteredPlans.slice(start, start + ITEMS_PER_PAGE);
-  }, [filteredPlans, currentPage]);
+    const start = (currentPage - 1) * effectivePageSize;
+    return filteredPlans.slice(start, start + effectivePageSize);
+  }, [filteredPlans, currentPage, effectivePageSize]);
 
   const toggleCheck = (planId) => {
     setCheckedRows(prev => {
@@ -465,9 +470,13 @@ const InformAfterDispatchTable = ({ searchTerm, afterFilter, onSave }) => {
       {filteredPlans.length > 0 && (
         <Pagination currentPage={currentPage} totalPages={totalPages}
           totalItems={filteredPlans.length}
-          startIndex={(currentPage - 1) * ITEMS_PER_PAGE + 1}
-          endIndex={Math.min(currentPage * ITEMS_PER_PAGE, filteredPlans.length)}
-          onPageChange={setCurrentPage} className="border-t border-slate-200 shrink-0" />
+          startIndex={(currentPage - 1) * effectivePageSize + 1}
+          endIndex={Math.min(currentPage * effectivePageSize, filteredPlans.length)}
+          onPageChange={setCurrentPage}
+          pageSize={pageSize}
+          onPageSizeChange={setPageSize}
+          pageSizeOptions={PAGE_SIZE_OPTIONS}
+          className="border-t border-slate-200 shrink-0" />
       )}
     </div>
   );

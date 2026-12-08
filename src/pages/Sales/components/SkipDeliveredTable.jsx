@@ -9,8 +9,9 @@ import { getSkipDeliveredItems } from '../../../services/salesService';
 import Pagination from '@/components/ui/pagination';
 import SkipDeliverModal from './SkipDeliverModal';
 import TableScrollSync from '@/components/TableScrollSync';
+import { resolvePageSize } from '@/lib/pagination';
 
-const ITEMS_PER_PAGE = 10;
+const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
 
 /* ─── status badge ──────────────────────────────────────── */
 const StatusBadge = ({ status }) => {
@@ -34,6 +35,7 @@ const SkipDeliveredTable = ({ searchTerm, skipFilter, onSave, products, godowns,
   const [items, setItems]             = useState([]);
   const [loading, setLoading]         = useState(true);
   const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize]       = useState(PAGE_SIZE_OPTIONS[0]);
   const [expandedItems, setExpandedItems] = useState(new Set());
   const [dispatchItem, setDispatchItem]   = useState(null);
   const [dispatchModalOpen, setDispatchModalOpen] = useState(false);
@@ -48,7 +50,7 @@ const SkipDeliveredTable = ({ searchTerm, skipFilter, onSave, products, godowns,
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, skipFilter]);
+  }, [searchTerm, skipFilter, pageSize]);
 
   const loadItems = async () => {
     setLoading(true);
@@ -101,12 +103,13 @@ const SkipDeliveredTable = ({ searchTerm, skipFilter, onSave, products, godowns,
     return result;
   }, [itemsWithMeta, searchTerm, skipFilter]);
 
-  const totalPages   = Math.max(1, Math.ceil(filteredItems.length / ITEMS_PER_PAGE));
+  const effectivePageSize = resolvePageSize(pageSize, filteredItems.length, PAGE_SIZE_OPTIONS);
+  const totalPages   = Math.max(1, Math.ceil(filteredItems.length / effectivePageSize));
 
   const currentItems = useMemo(() => {
-    const start = (currentPage - 1) * ITEMS_PER_PAGE;
-    return filteredItems.slice(start, start + ITEMS_PER_PAGE);
-  }, [filteredItems, currentPage]);
+    const start = (currentPage - 1) * effectivePageSize;
+    return filteredItems.slice(start, start + effectivePageSize);
+  }, [filteredItems, currentPage, effectivePageSize]);
 
   const openDispatch = (item) => {
     setDispatchItem(item);
@@ -482,14 +485,17 @@ const SkipDeliveredTable = ({ searchTerm, skipFilter, onSave, products, godowns,
 
         {viewMode === 'card' ? renderCards() : renderTable()}
 
-        {filteredItems.length > ITEMS_PER_PAGE && (
+        {filteredItems.length > 0 && (
           <Pagination
             currentPage={currentPage}
             totalPages={totalPages}
             totalItems={filteredItems.length}
-            startIndex={(currentPage - 1) * ITEMS_PER_PAGE + 1}
-            endIndex={Math.min(currentPage * ITEMS_PER_PAGE, filteredItems.length)}
+            startIndex={(currentPage - 1) * effectivePageSize + 1}
+            endIndex={Math.min(currentPage * effectivePageSize, filteredItems.length)}
             onPageChange={setCurrentPage}
+            pageSize={pageSize}
+            onPageSizeChange={setPageSize}
+            pageSizeOptions={PAGE_SIZE_OPTIONS}
             className="border-t border-slate-200 shrink-0 bg-slate-50/50"
           />
         )}

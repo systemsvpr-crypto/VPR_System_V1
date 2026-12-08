@@ -12,6 +12,7 @@ import { Modal, ModalContent, ModalHeader, ModalBody, ModalTitle } from '@/compo
 import { canEditOrDelete } from '../../../lib/permissions';
 import TableScrollSync from '@/components/TableScrollSync';
 import { useConfirm } from '@/hooks/useConfirm';
+import { getPageSizeOptions, resolvePageSize } from '@/lib/pagination';
 
 const LIFT_STATUS_STYLE = {
   'In Transit': { bg: 'bg-amber-50', text: 'text-amber-700', border: 'border-amber-200', icon: Timer, label: 'In Transit' },
@@ -179,11 +180,13 @@ const PurchaseCompleteTable = ({ user, godowns = [], products = [], vendors = []
     });
   }, [items, dateFilter, productFilter, transporterFilter, searchTerm, groups]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredItems.length / pageSize));
+  const pageSizeOptions = getPageSizeOptions(filteredItems.length, PAGE_SIZE_OPTIONS);
+  const effectivePageSize = resolvePageSize(pageSize, filteredItems.length, PAGE_SIZE_OPTIONS);
+  const totalPages = Math.max(1, Math.ceil(filteredItems.length / effectivePageSize));
   const currentItems = useMemo(() => {
-    const start = (currentPage - 1) * pageSize;
-    return filteredItems.slice(start, start + pageSize);
-  }, [filteredItems, currentPage, pageSize]);
+    const start = (currentPage - 1) * effectivePageSize;
+    return filteredItems.slice(start, start + effectivePageSize);
+  }, [filteredItems, currentPage, effectivePageSize]);
 
   const clearFilters = () => {
     setSearchTerm('');
@@ -860,16 +863,16 @@ const PurchaseCompleteTable = ({ user, godowns = [], products = [], vendors = []
           <div className="flex items-center gap-2">
             <span className="text-xs text-slate-500">Rows per page:</span>
             <select
-              value={pageSize}
+              value={effectivePageSize}
               onChange={(e) => setPageSize(Number(e.target.value))}
               className="border border-slate-300 rounded-md px-2 py-1 focus:outline-none focus:border-primary bg-white font-medium text-xs shadow-sm"
             >
-              {PAGE_SIZE_OPTIONS.map((val) => (
+              {pageSizeOptions.map((val) => (
                 <option key={val} value={val}>{val}</option>
               ))}
             </select>
             <span className="text-xs text-slate-500 whitespace-nowrap">
-              {filteredItems.length > 0 ? (currentPage - 1) * pageSize + 1 : 0}-{Math.min(currentPage * pageSize, filteredItems.length)} of {filteredItems.length} items
+              {filteredItems.length > 0 ? (currentPage - 1) * effectivePageSize + 1 : 0}-{Math.min(currentPage * effectivePageSize, filteredItems.length)} of {filteredItems.length} items
             </span>
           </div>
 

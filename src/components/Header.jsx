@@ -92,7 +92,8 @@ const Header = ({ children }) => {
 
   const handleLogout = () => {
     logout();
-    navigate('/login');
+    sessionStorage.clear();
+    navigate('/login', { replace: true });
     toast.success('Logged out successfully');
   };
 

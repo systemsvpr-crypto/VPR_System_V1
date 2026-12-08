@@ -1,14 +1,75 @@
-import { supabase, fetchAllRows } from '../supabase';
+import { supabase, fetchAllRows, fetchAllRowsInChunks, fetchAllRowsWithCount, fetchRangeRowsWithCount } from '../supabase';
 import { hasValidQtyPrecision } from '../lib/qty';
 import { normalizeGroupKey } from '../lib/productGrouping';
 
+// Only these godowns read/write product assignments via public.godown_products;
+// all other godowns keep using the legacy products.godown_id column.
+const MULTI_PRODUCT_GODOWN_NAMES = new Set(['darba', 'dp', 'dusera', 'pp']);
+
+export const isMultiProductGodown = (godownOrName) => {
+  const name = typeof godownOrName === 'string' ? godownOrName : godownOrName?.name;
+  return MULTI_PRODUCT_GODOWN_NAMES.has((name || '').trim().toLowerCase());
+};
+
+export const getAllGodownProductLinks = async () => {
+  return fetchAllRows(() => supabase
+    .from('godown_products')
+    .select('id, godown_id, product_id')
+    .eq('is_active', true)
+    .eq('is_deleted', false));
+};
+
 export const getAllGodowns = async () => {
-  const { data, error } = await supabase
+  return fetchAllRows(() => supabase
     .from('godowns')
     .select('*')
-    .order('name', { ascending: true });
-  if (error) throw error;
-  return data || [];
+    .order('name', { ascending: true }));
+};
+
+export const getGodownsPage = async ({ page = 1, pageSize = 50, search = '', typeFilter = 'Own' } = {}) => {
+  const from = (Math.max(1, page) - 1) * pageSize;
+  const to = from + pageSize - 1;
+  const cleanSearch = (search || '').trim();
+
+  const buildQuery = () => {
+    let q = supabase
+      .from('godowns')
+      .select('*', { count: 'exact' })
+      .order('name', { ascending: true });
+    if (typeFilter === 'Own') {
+      q = q.or('godown_type.eq.Own,godown_type.is.null');
+    } else if (typeFilter === 'Transporter') {
+      q = q.eq('godown_type', 'Transporter');
+    }
+    if (cleanSearch) {
+      q = q.ilike('name', `%${cleanSearch}%`);
+    }
+    return q;
+  };
+
+  const { data, count } = await fetchRangeRowsWithCount(buildQuery, from, to);
+  const rows = data || [];
+  const multiGodownIds = rows.filter(isMultiProductGodown).map((g) => g.godown_id).filter(Boolean);
+  const legacyGodownIds = rows.filter((g) => !isMultiProductGodown(g)).map((g) => g.godown_id).filter(Boolean);
+
+  const productCounts = {};
+  if (multiGodownIds.length > 0) {
+    const gpRows = multiGodownIds.length <= 150
+      ? await fetchAllRows(() => supabase.from('godown_products').select('godown_id').eq('is_active', true).eq('is_deleted', false).in('godown_id', multiGodownIds))
+      : await fetchAllRowsInChunks(multiGodownIds, (chunk) => supabase.from('godown_products').select('godown_id').eq('is_active', true).eq('is_deleted', false).in('godown_id', chunk));
+    for (const gp of gpRows) {
+      if (gp.godown_id) productCounts[gp.godown_id] = (productCounts[gp.godown_id] || 0) + 1;
+    }
+  }
+  if (legacyGodownIds.length > 0) {
+    const prodRows = legacyGodownIds.length <= 150
+      ? await fetchAllRows(() => supabase.from('products').select('godown_id').in('godown_id', legacyGodownIds))
+      : await fetchAllRowsInChunks(legacyGodownIds, (chunk) => supabase.from('products').select('godown_id').in('godown_id', chunk));
+    for (const p of prodRows) {
+      if (p.godown_id) productCounts[p.godown_id] = (productCounts[p.godown_id] || 0) + 1;
+    }
+  }
+  return { data: rows, total: count || 0, productCounts };
 };
 
 export const createGodown = async (name) => {
@@ -32,18 +93,67 @@ export const updateGodown = async (godownId, { name, godownType }) => {
   return data;
 };
 
-export const updateGodownProductAssignments = async (godownId, selectedProductIds = [], previousProductIds = []) => {
+export const updateGodownProductAssignments = async (godownId, selectedProductIds = [], previousProductIds = [], godownName = null) => {
   const selectedSet = new Set(selectedProductIds);
   const previousSet = new Set(previousProductIds);
 
   const toAssign = selectedProductIds.filter(id => !previousSet.has(id));
   const toUnassign = previousProductIds.filter(id => !selectedSet.has(id));
+  if (toAssign.length === 0 && toUnassign.length === 0) return;
+
+  let resolvedName = godownName;
+  if (resolvedName === null || resolvedName === undefined) {
+    const { data: godownRow, error: gErr } = await supabase
+      .from('godowns')
+      .select('name')
+      .eq('godown_id', godownId)
+      .maybeSingle();
+    if (gErr) throw gErr;
+    resolvedName = godownRow?.name || '';
+  }
 
   const chunk = (arr, size = 100) => {
     const res = [];
     for (let i = 0; i < arr.length; i += size) res.push(arr.slice(i, i + size));
     return res;
   };
+
+  if (isMultiProductGodown(resolvedName)) {
+    for (const batch of chunk(toUnassign)) {
+      if (batch.length === 0) continue;
+      const { error } = await supabase
+        .from('godown_products')
+        .delete()
+        .eq('godown_id', godownId)
+        .in('product_id', batch)
+        .eq('is_deleted', false);
+      if (error) throw error;
+    }
+
+    if (toAssign.length > 0) {
+      const existingRows = await fetchAllRows(() => supabase
+        .from('godown_products')
+        .select('product_id')
+        .eq('godown_id', godownId)
+        .eq('is_deleted', false));
+      const existingSet = new Set((existingRows || []).map((r) => r.product_id));
+      const missingAssign = toAssign.filter((id) => !existingSet.has(id));
+
+      for (const batch of chunk(missingAssign)) {
+        if (batch.length === 0) continue;
+        const payload = batch.map((product_id) => ({
+          godown_id: godownId,
+          product_id,
+          is_active: true,
+        }));
+        const { error } = await supabase
+          .from('godown_products')
+          .insert(payload);
+        if (error) throw error;
+      }
+    }
+    return;
+  }
 
   for (const batch of chunk(toUnassign)) {
     if (batch.length === 0) continue;
@@ -80,6 +190,113 @@ export const getAllProductStock = async () => {
   return fetchAllRows(() => supabase
     .from('godown_stock')
     .select('*'));
+};
+
+export const getProductsPage = async ({
+  page = 1,
+  pageSize = 50,
+  search = '',
+  godownFilter = 'all',
+  transporterFilter = 'all',
+  groupingFilter = 'all',
+  matchingGroupIds = [],
+  all = false,
+} = {}) => {
+  let allowedProductIds = null;
+
+  if (godownFilter !== 'all') {
+    const rows = await fetchAllRows(() =>
+      supabase.from('godown_stock').select('product_id').eq('godown_id', godownFilter)
+    );
+    allowedProductIds = new Set(rows.map((r) => r.product_id).filter(Boolean));
+  }
+  if (transporterFilter !== 'all') {
+    const rows = await fetchAllRows(() =>
+      supabase.from('godown_stock').select('product_id').eq('godown_id', transporterFilter)
+    );
+    const tSet = new Set(rows.map((r) => r.product_id).filter(Boolean));
+    allowedProductIds = allowedProductIds
+      ? new Set([...allowedProductIds].filter((id) => tSet.has(id)))
+      : tSet;
+  }
+
+  if (allowedProductIds && allowedProductIds.size === 0) {
+    return { data: [], total: 0, stockRows: [] };
+  }
+
+  const safeSearch = (search || '').trim().replace(/[,()]/g, ' ').trim();
+  const buildBaseQuery = (withGroupJoin = true) => {
+    const selectStr = withGroupJoin ? '*, product_groups:group_id(group_id, group_name, rank_rates)' : '*';
+    let q = supabase.from('products').select(selectStr, { count: 'exact' }).order('name', { ascending: true });
+    if (groupingFilter && groupingFilter !== 'all') {
+      q = q.eq('group_id', groupingFilter);
+    }
+    if (safeSearch) {
+      const orParts = [
+        `name.ilike.%${safeSearch}%`,
+        `unit.ilike.%${safeSearch}%`,
+        `product_type.ilike.%${safeSearch}%`,
+        `brand_name.ilike.%${safeSearch}%`,
+        `category.ilike.%${safeSearch}%`,
+        `mux.ilike.%${safeSearch}%`,
+      ];
+      if (matchingGroupIds.length > 0 && matchingGroupIds.length <= 100) {
+        orParts.push(`group_id.in.(${matchingGroupIds.join(',')})`);
+      }
+      q = q.or(orParts.join(','));
+    }
+    return q;
+  };
+
+  const from = (Math.max(1, page) - 1) * pageSize;
+  const to = from + pageSize - 1;
+
+  let products = [];
+  let total = 0;
+
+  const runPaged = async (withGroupJoin) => {
+    if (allowedProductIds) {
+      const ids = [...allowedProductIds];
+      if (ids.length <= 150) {
+        const buildScoped = () => buildBaseQuery(withGroupJoin).in('product_id', ids);
+        const res = all
+          ? await fetchAllRowsWithCount(buildScoped)
+          : await fetchRangeRowsWithCount(buildScoped, from, to);
+        return { data: res.data, total: res.count };
+      }
+      const matched = await fetchAllRowsInChunks(ids, (chunk) => buildBaseQuery(withGroupJoin).in('product_id', chunk));
+      matched.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+      return {
+        data: all ? matched : matched.slice(from, to + 1),
+        total: matched.length,
+      };
+    }
+    const res = all
+      ? await fetchAllRowsWithCount(() => buildBaseQuery(withGroupJoin))
+      : await fetchRangeRowsWithCount(() => buildBaseQuery(withGroupJoin), from, to);
+    return { data: res.data, total: res.count };
+  };
+
+  try {
+    const res = await runPaged(true);
+    products = res.data || [];
+    total = res.total || 0;
+  } catch (err) {
+    console.warn('Fallback loading paged products without groups:', err);
+    const res = await runPaged(false);
+    products = res.data || [];
+    total = res.total || 0;
+  }
+
+  const productIds = products.map((p) => p.product_id).filter(Boolean);
+  let stockRows = [];
+  if (productIds.length > 0) {
+    stockRows = productIds.length <= 150
+      ? await fetchAllRows(() => supabase.from('godown_stock').select('*').in('product_id', productIds))
+      : await fetchAllRowsInChunks(productIds, (chunk) => supabase.from('godown_stock').select('*').in('product_id', chunk));
+  }
+
+  return { data: products, total, stockRows };
 };
 
 export const getAllProducts = async () => {
@@ -363,12 +580,19 @@ export const deleteProduct = async (product_id) => {
     .eq('product_id', product_id);
   if (txnErr) throw txnErr;
 
-  // 2. Clean up manual Product Grouping memberships
+  // 2. Clean up manual Product Grouping & Godown Product memberships
   const { error: memberErr } = await supabase
     .from('product_group_members')
     .delete()
     .eq('product_id', product_id);
   if (memberErr) throw memberErr;
+
+  const { error: gpErr } = await supabase
+    .from('godown_products')
+    .delete()
+    .eq('product_id', product_id)
+    .eq('is_deleted', false);
+  if (gpErr) throw gpErr;
 
   // 3. Delete product record itself
   const { error } = await supabase
@@ -398,6 +622,13 @@ export const deleteGodown = async (godown_id) => {
   if ((allocCount || 0) > 0 || (txnCount || 0) > 0) {
     throw new Error("This godown can't be deleted because it already has stock entries or deliveries.");
   }
+
+  const { error: gpDelErr } = await supabase
+    .from('godown_products')
+    .delete()
+    .eq('godown_id', godown_id)
+    .eq('is_deleted', false);
+  if (gpDelErr) throw gpDelErr;
 
   const { error } = await supabase
     .from('godowns')

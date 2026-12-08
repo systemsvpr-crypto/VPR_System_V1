@@ -268,7 +268,7 @@ const SkipDeliverModal = ({ isOpen, onClose, item, customers, products, godowns,
                       align="start" />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-slate-500 mb-1">Unit Price</label>
+                    <label className="block text-xs font-medium text-slate-500 mb-1">Unit Price (/KG)</label>
                     <Input type="number" step="0.01" min="0" placeholder="0.00"
                       className="w-full h-7 text-xs"
                       value={form.unit_price}

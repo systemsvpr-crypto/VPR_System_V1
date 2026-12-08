@@ -1,9 +1,10 @@
 import { supabase } from '../supabase';
 import { chunkNumberedProductList } from '../lib/whatsappFormat';
+import { getSessionUser } from '../store/authStore';
 
 const currentUsername = () => {
   try {
-    return JSON.parse(localStorage.getItem('user') || '{}').username || null;
+    return getSessionUser()?.username || null;
   } catch {
     return null;
   }

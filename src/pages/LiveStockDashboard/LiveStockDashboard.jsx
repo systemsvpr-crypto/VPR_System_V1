@@ -16,6 +16,7 @@ import { exportStockPdf } from './exportStockPdf';
 import DataTable from '@/components/DataTable';
 import { TabSwitcher } from '@/components/StandardButtons';
 import useAuthStore from '../../store/authStore';
+import { resolvePageSize } from '@/lib/pagination';
 
 const PAGE_SIZE_OPTIONS = [50, 100, 200];
 
@@ -55,8 +56,14 @@ const LiveStockDashboard = () => {
   const [loading, setLoading] = useState(true);
   const [totalCount, setTotalCount] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(PAGE_SIZE_OPTIONS[0]);
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 250);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
   const [exporting, setExporting] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [godownTypeFilter, setGodownTypeFilter] = useState('Own');
@@ -76,7 +83,10 @@ const LiveStockDashboard = () => {
     return allProductsCacheRef.current[forDate];
   }, []);
 
+  const effectivePageSize = resolvePageSize(pageSize, totalCount, PAGE_SIZE_OPTIONS);
+
   useEffect(() => {
+    if (currentView !== 'live') return;
     if (visibleTabs.length > 0 && !visibleTabs.some(t => t.id === 'live')) {
       setLoading(false);
       return;
@@ -87,13 +97,12 @@ const LiveStockDashboard = () => {
     const controller = new AbortController();
     abortRef.current = controller;
     setLoading(true);
-    const trimmed = searchQuery.trim();
     Promise.all([
       getGodownSummary(date, controller.signal),
       getDashboardData(date, controller.signal, {
-        page: trimmed ? 1 : currentPage,
-        pageSize,
-        search: trimmed || undefined,
+        page: currentPage,
+        pageSize: effectivePageSize,
+        search: debouncedSearch || undefined,
       }),
     ])
       .then(([summary, dashboard]) => {
@@ -110,7 +119,7 @@ const LiveStockDashboard = () => {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [date, searchQuery, currentPage, pageSize, visibleTabs]);
+  }, [date, debouncedSearch, currentPage, effectivePageSize, visibleTabs, currentView]);
 
   const today = new Date().toISOString().split('T')[0];
 
@@ -146,9 +155,9 @@ const LiveStockDashboard = () => {
   };
 
   const trimmedSearch = searchQuery.trim();
-  const totalPages = trimmedSearch ? 1 : Math.max(1, Math.ceil(totalCount / pageSize));
-  const rangeStart = totalCount > 0 ? (currentPage - 1) * pageSize + 1 : 0;
-  const rangeEnd = trimmedSearch ? totalCount : Math.min(currentPage * pageSize, totalCount);
+  const totalPages = Math.max(1, Math.ceil(totalCount / effectivePageSize));
+  const rangeStart = totalCount > 0 ? (currentPage - 1) * effectivePageSize + 1 : 0;
+  const rangeEnd = Math.min(currentPage * effectivePageSize, totalCount);
 
   const handlePageChange = (newPage) => {
     if (newPage < 1 || newPage > totalPages) return;

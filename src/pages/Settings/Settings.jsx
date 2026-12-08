@@ -1,7 +1,7 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Search, Plus, Users } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { fetchAllUsers } from '../../services/settingsService';
+import { fetchUsersPage } from '../../services/settingsService';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import UserModal from './components/UserModal';
@@ -9,28 +9,55 @@ import { UserRow, MobileUserCard } from './components/UserTable';
 import DataTable from '@/components/DataTable';
 import useAuthStore from '../../store/authStore';
 import { canEditOrDelete } from '../../lib/permissions';
+import { resolvePageSize } from '@/lib/pagination';
 
 const Settings = () => {
   const { user: currentUser } = useAuthStore();
   const canModify = canEditOrDelete(currentUser);
   const [users, setUsers] = useState([]);
+  const [totalUsers, setTotalUsers] = useState(0);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
-  const [activeTab] = useState('Manage Users');
+  const fetchSeqRef = useRef(0);
 
-  useEffect(() => { fetchUsers(); }, []);
-  useEffect(() => { setCurrentPage(1); }, [searchTerm, itemsPerPage]);
+  useEffect(() => {
+    if (!searchTerm.trim()) {
+      setDebouncedSearch('');
+      setCurrentPage(1);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchTerm.trim());
+      setCurrentPage(1);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
 
-  const fetchUsers = async () => {
+  const fetchUsers = useCallback(async () => {
+    const seq = ++fetchSeqRef.current;
     setLoading(true);
-    try { const data = await fetchAllUsers(); setUsers(data || []); }
-    catch (error) { toast.error('Failed to fetch users'); }
-    finally { setLoading(false); }
-  };
+    try {
+      const res = await fetchUsersPage({
+        page: currentPage,
+        pageSize: itemsPerPage,
+        search: debouncedSearch,
+      });
+      if (seq !== fetchSeqRef.current) return;
+      setUsers(res.data || []);
+      setTotalUsers(res.total || 0);
+    } catch (error) {
+      if (seq === fetchSeqRef.current) toast.error('Failed to fetch users');
+    } finally {
+      if (seq === fetchSeqRef.current) setLoading(false);
+    }
+  }, [currentPage, itemsPerPage, debouncedSearch]);
+
+  useEffect(() => { fetchUsers(); }, [fetchUsers]);
 
   const handleOpenModal = (user = null) => {
     if (user && !canModify) {
@@ -47,20 +74,8 @@ const Settings = () => {
     setIsModalOpen(true);
   };
 
-  const filteredUsers = useMemo(() => {
-    return users.filter(user =>
-      user.full_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      user.email?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      user.user_id?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      user.designation?.toLowerCase().includes(searchTerm.toLowerCase())
-    );
-  }, [users, searchTerm]);
-
-  const totalPages = Math.ceil(filteredUsers.length / itemsPerPage);
-  const currentItems = useMemo(() => {
-    const start = (currentPage - 1) * itemsPerPage;
-    return filteredUsers.slice(start, start + itemsPerPage);
-  }, [filteredUsers, currentPage, itemsPerPage]);
+  const effectiveItemsPerPage = resolvePageSize(itemsPerPage, totalUsers, [10, 20, 50, 100]);
+  const totalPages = Math.max(1, Math.ceil(totalUsers / effectiveItemsPerPage));
 
   const handlePageChange = (page) => {
     if (page >= 1 && page <= totalPages) setCurrentPage(page);
@@ -90,7 +105,7 @@ const Settings = () => {
               <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-primary mx-auto mb-3"></div>
               <p className="text-sm text-slate-400">Loading users...</p>
             </div>
-          ) : currentItems.length === 0 ? (
+          ) : users.length === 0 ? (
             <div className="p-12 text-center flex-1 flex flex-col justify-center items-center">
               <div className="w-16 h-16 rounded-2xl bg-slate-50 flex items-center justify-center mx-auto mb-4 border border-slate-100">
                 <Users size={32} className="text-slate-300" />
@@ -103,7 +118,7 @@ const Settings = () => {
           ) : (
             <DataTable
               headers={['User Details', 'Role & Designation', 'Status', { label: 'Actions', className: 'text-center' }]}
-              data={currentItems}
+              data={users}
               renderRow={(user) => <UserRow key={user.user_id} user={user} onEdit={() => handleOpenModal(user)} onView={() => handleOpenModal(user)} />}
               renderCard={(user) => <MobileUserCard key={user.user_id} user={user} onEdit={() => handleOpenModal(user)} />}
               minWidth="800px"
@@ -111,8 +126,8 @@ const Settings = () => {
               totalPages={totalPages}
               itemsPerPage={itemsPerPage}
               onPageChange={handlePageChange}
-              onItemsPerPageChange={setItemsPerPage}
-              totalResults={filteredUsers.length}
+              onItemsPerPageChange={(val) => { setItemsPerPage(val); setCurrentPage(1); }}
+              totalResults={totalUsers}
               itemsPerPageOptions={[10, 20, 50, 100]}
             />
           )}

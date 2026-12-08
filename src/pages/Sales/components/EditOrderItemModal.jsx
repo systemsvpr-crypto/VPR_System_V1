@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Dropdown } from '@/components/ui/dropdown';
 import { DatePicker } from '@/components/ui/date-picker';
 import { sanitizeQtyInput } from '@/lib/qty';
-import { updatePendingDispatchOrderItem } from '../../../services/salesService';
+import { updatePendingDispatchOrderItem, calcKgLineAmount } from '../../../services/salesService';
 import { canEditOrDelete } from '../../../lib/permissions';
 
 const UNIT_OPTIONS = [{ value: 'bag', label: 'BAG' }, { value: 'kg', label: 'KG' }];
@@ -72,11 +72,13 @@ const EditOrderItemModal = ({
     }));
   }, [products]);
 
+  const selectedProduct = useMemo(() => {
+    return (products || []).find(p => String(p.product_id) === String(productId)) || item?.products || null;
+  }, [products, productId, item]);
+
   const totalAmount = useMemo(() => {
-    const q = parseFloat(quantity) || 0;
-    const p = parseFloat(unitPrice) || 0;
-    return q * p;
-  }, [quantity, unitPrice]);
+    return calcKgLineAmount(unitPrice, quantity, selectedProduct);
+  }, [quantity, unitPrice, selectedProduct]);
 
   const plannedQty = Number(item?.planned || 0);
 
@@ -250,7 +252,7 @@ const EditOrderItemModal = ({
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label className="font-semibold text-slate-700">Unit Price (₹)</label>
+                <label className="font-semibold text-slate-700">Unit Price (₹/KG)</label>
                 <Input
                   type="text"
                   inputMode="decimal"

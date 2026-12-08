@@ -11,6 +11,7 @@ import FilterMenu from '@/components/FilterMenu';
 import { Dropdown } from '@/components/ui/dropdown';
 import { DatePicker } from '@/components/ui/date-picker';
 import TableScrollSync from '@/components/TableScrollSync';
+import { getPageSizeOptions, resolvePageSize } from '@/lib/pagination';
 
 const formatNum = (n) => Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 
@@ -218,15 +219,17 @@ const VendorDashboard = () => {
   }, [detailVendor]);
 
   const detailTotalItems = detailRows.length;
-  const detailTotalPages = Math.max(1, Math.ceil(detailTotalItems / detailPageSize));
+  const detailPageSizeOptions = getPageSizeOptions(detailTotalItems, PAGE_SIZE_OPTIONS);
+  const effectiveDetailPageSize = resolvePageSize(detailPageSize, detailTotalItems, PAGE_SIZE_OPTIONS);
+  const detailTotalPages = Math.max(1, Math.ceil(detailTotalItems / effectiveDetailPageSize));
   
   const paginatedDetailRows = useMemo(() => {
-    const start = (detailCurrentPage - 1) * detailPageSize;
-    return detailRows.slice(start, start + detailPageSize);
-  }, [detailRows, detailCurrentPage, detailPageSize]);
+    const start = (detailCurrentPage - 1) * effectiveDetailPageSize;
+    return detailRows.slice(start, start + effectiveDetailPageSize);
+  }, [detailRows, detailCurrentPage, effectiveDetailPageSize]);
 
-  const detailRangeStart = detailTotalItems > 0 ? (detailCurrentPage - 1) * detailPageSize + 1 : 0;
-  const detailRangeEnd = Math.min(detailCurrentPage * detailPageSize, detailTotalItems);
+  const detailRangeStart = detailTotalItems > 0 ? (detailCurrentPage - 1) * effectiveDetailPageSize + 1 : 0;
+  const detailRangeEnd = Math.min(detailCurrentPage * effectiveDetailPageSize, detailTotalItems);
 
   // Reset filters
   const handleResetFilters = () => {
@@ -242,14 +245,16 @@ const VendorDashboard = () => {
   // Pagination now walks vendor groups, not individual indent-item rows —
   // each page shows N vendors, and expanding one reveals all of its rows.
   const totalItems = groupedByVendor.length;
-  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  const pageSizeOptions = getPageSizeOptions(totalItems, PAGE_SIZE_OPTIONS);
+  const effectivePageSize = resolvePageSize(pageSize, totalItems, PAGE_SIZE_OPTIONS);
+  const totalPages = Math.max(1, Math.ceil(totalItems / effectivePageSize));
   const paginatedVendors = useMemo(() => {
-    const start = (currentPage - 1) * pageSize;
-    return groupedByVendor.slice(start, start + pageSize);
-  }, [groupedByVendor, currentPage, pageSize]);
+    const start = (currentPage - 1) * effectivePageSize;
+    return groupedByVendor.slice(start, start + effectivePageSize);
+  }, [groupedByVendor, currentPage, effectivePageSize]);
 
-  const rangeStart = totalItems > 0 ? (currentPage - 1) * pageSize + 1 : 0;
-  const rangeEnd = Math.min(currentPage * pageSize, totalItems);
+  const rangeStart = totalItems > 0 ? (currentPage - 1) * effectivePageSize + 1 : 0;
+  const rangeEnd = Math.min(currentPage * effectivePageSize, totalItems);
 
   // Excel Export
   const handleExportExcel = async () => {
@@ -649,14 +654,14 @@ const VendorDashboard = () => {
               {/* Left Side */}
               <div className="flex items-center gap-2">
                 <select
-                  value={detailPageSize}
+                  value={effectiveDetailPageSize}
                   onChange={(e) => {
                     setDetailPageSize(Number(e.target.value));
                     setDetailCurrentPage(1);
                   }}
                   className="ring-1 ring-slate-200 rounded-xl px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-500/30 bg-white font-medium text-xs md:text-sm"
                 >
-                  {PAGE_SIZE_OPTIONS.map((val) => (
+                  {detailPageSizeOptions.map((val) => (
                     <option key={val} value={val}>
                       {val}
                     </option>
@@ -919,14 +924,14 @@ const VendorDashboard = () => {
           {/* Left Side */}
           <div className="flex items-center gap-2">
             <select
-              value={pageSize}
+              value={effectivePageSize}
               onChange={(e) => {
                 setPageSize(Number(e.target.value));
                 setCurrentPage(1);
               }}
               className="ring-1 ring-slate-200 rounded-xl px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-500/30 bg-white font-medium text-xs md:text-sm"
             >
-              {PAGE_SIZE_OPTIONS.map((val) => (
+              {pageSizeOptions.map((val) => (
                 <option key={val} value={val}>
                   {val}
                 </option>

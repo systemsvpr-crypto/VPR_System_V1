@@ -6,11 +6,13 @@ import { batchUpdateInformBeforeDispatch } from '../../../services/salesService'
 import { Button } from '@/components/ui/button';
 import Pagination from '@/components/ui/pagination';
 import TableScrollSync from '@/components/TableScrollSync';
+import { resolvePageSize } from '@/lib/pagination';
 
-const ITEMS_PER_PAGE = 10;
+const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
 
 const InformBeforeDispatchTable = ({ orders, godowns, searchTerm, loading, informFilter, onSave }) => {
   const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(PAGE_SIZE_OPTIONS[0]);
   const [checkedRows, setCheckedRows] = useState(() => new Set());
   const [isNotifying, setIsNotifying] = useState(false);
 
@@ -52,16 +54,17 @@ const InformBeforeDispatchTable = ({ orders, godowns, searchTerm, loading, infor
     return result;
   }, [plannedItems, searchTerm, informFilter]);
 
-  const totalPages = Math.ceil(filteredItems.length / ITEMS_PER_PAGE);
+  const effectivePageSize = resolvePageSize(pageSize, filteredItems.length, PAGE_SIZE_OPTIONS);
+  const totalPages = Math.max(1, Math.ceil(filteredItems.length / effectivePageSize));
 
   const currentItems = useMemo(() => {
-    const start = (currentPage - 1) * ITEMS_PER_PAGE;
-    return filteredItems.slice(start, start + ITEMS_PER_PAGE);
-  }, [filteredItems, currentPage]);
+    const start = (currentPage - 1) * effectivePageSize;
+    return filteredItems.slice(start, start + effectivePageSize);
+  }, [filteredItems, currentPage, effectivePageSize]);
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, informFilter]);
+  }, [searchTerm, informFilter, pageSize]);
 
   const toggleCheck = (planId) => {
     setCheckedRows(prev => {
@@ -214,9 +217,13 @@ const InformBeforeDispatchTable = ({ orders, godowns, searchTerm, loading, infor
       {filteredItems.length > 0 && (
         <Pagination currentPage={currentPage} totalPages={totalPages}
           totalItems={filteredItems.length}
-          startIndex={(currentPage - 1) * ITEMS_PER_PAGE + 1}
-          endIndex={Math.min(currentPage * ITEMS_PER_PAGE, filteredItems.length)}
-          onPageChange={setCurrentPage} className="border-t border-slate-200" />
+          startIndex={(currentPage - 1) * effectivePageSize + 1}
+          endIndex={Math.min(currentPage * effectivePageSize, filteredItems.length)}
+          onPageChange={setCurrentPage}
+          pageSize={pageSize}
+          onPageSizeChange={setPageSize}
+          pageSizeOptions={PAGE_SIZE_OPTIONS}
+          className="border-t border-slate-200" />
       )}
     </div>
   );

@@ -27,9 +27,10 @@ const MyProfile = () => {
   const fetchUserData = async () => {
     setLoading(true);
     try {
-      const storedUser = localStorage.getItem('user');
-      if (!storedUser) throw new Error("User session not found.");
-      const sessionUser = JSON.parse(storedUser);
+      const storeUser = useAuthStore.getState().user;
+      const storedUser = !storeUser ? sessionStorage.getItem('user') : null;
+      const sessionUser = storeUser || (storedUser ? JSON.parse(storedUser) : null);
+      if (!sessionUser) throw new Error("User session not found.");
       const identifier = sessionUser.user_id || sessionUser.username;
       if (!identifier) throw new Error("User identifier missing.");
       const field = sessionUser.user_id ? 'user_id' : 'username';
@@ -62,8 +63,7 @@ const MyProfile = () => {
         const currentUser = useAuthStore.getState().user;
         if (currentUser && (currentUser.user_id === profileData.user_id || currentUser.username === profileData.username)) {
           const updatedUser = { ...currentUser, profile_picture: publicUrl };
-          useAuthStore.getState().login(updatedUser);
-          localStorage.setItem('user', JSON.stringify(updatedUser));
+          useAuthStore.getState().updateUser(updatedUser);
         }
 
         toast.success('Profile picture updated');
@@ -96,8 +96,7 @@ const MyProfile = () => {
         };
         delete updatedUser.password;
         delete updatedUser.password_hash;
-        useAuthStore.getState().login(updatedUser);
-        localStorage.setItem('user', JSON.stringify(updatedUser));
+        useAuthStore.getState().updateUser(updatedUser);
       }
 
       toast.success("Profile updated successfully!");

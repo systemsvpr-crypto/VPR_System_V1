@@ -13,6 +13,7 @@ import { canEditOrDelete } from '../../lib/permissions';
 import TableScrollSync from '@/components/TableScrollSync';
 import { downloadImsTemplate } from './imsImportTemplate';
 import ImsImportModal from './components/ImsImportModal';
+import { getPageSizeOptions, resolvePageSize } from '@/lib/pagination';
 
 const PAGE_SIZE_OPTIONS = [50, 100, 200];
 
@@ -127,11 +128,13 @@ const UltimateIMS = () => {
         r.orderPendingQty > 0 || r.pendingApprovalQty > 0 || r.approvedQty > 0 || r.inTransitQty > 0 || r.atTptQty > 0);
   }, [rows, searchTerm, godownFilter]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize));
+  const pageSizeOptions = getPageSizeOptions(filteredRows.length, PAGE_SIZE_OPTIONS);
+  const effectivePageSize = resolvePageSize(pageSize, filteredRows.length, PAGE_SIZE_OPTIONS);
+  const totalPages = Math.max(1, Math.ceil(filteredRows.length / effectivePageSize));
   const currentRows = useMemo(() => {
-    const start = (currentPage - 1) * pageSize;
-    return filteredRows.slice(start, start + pageSize);
-  }, [filteredRows, currentPage, pageSize]);
+    const start = (currentPage - 1) * effectivePageSize;
+    return filteredRows.slice(start, start + effectivePageSize);
+  }, [filteredRows, currentPage, effectivePageSize]);
 
   const toggleSelect = (key) => {
     setSelectedRows((prev) => {
@@ -574,16 +577,16 @@ const UltimateIMS = () => {
           <div className="flex items-center gap-2">
             <span className="text-xs text-slate-500">Rows per page:</span>
             <select
-              value={pageSize}
+              value={effectivePageSize}
               onChange={(e) => setPageSize(Number(e.target.value))}
               className="border border-slate-300 rounded-md px-2 py-1 focus:outline-none focus:border-primary bg-white font-medium text-xs shadow-sm"
             >
-              {PAGE_SIZE_OPTIONS.map((val) => (
+              {pageSizeOptions.map((val) => (
                 <option key={val} value={val}>{val}</option>
               ))}
             </select>
             <span className="text-xs text-slate-500 whitespace-nowrap">
-              {filteredRows.length > 0 ? (currentPage - 1) * pageSize + 1 : 0}-{Math.min(currentPage * pageSize, filteredRows.length)} of {filteredRows.length} lines
+              {filteredRows.length > 0 ? (currentPage - 1) * effectivePageSize + 1 : 0}-{Math.min(currentPage * effectivePageSize, filteredRows.length)} of {filteredRows.length} lines
             </span>
           </div>
 

@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { format } from 'date-fns';
 import toast from 'react-hot-toast';
-import { saveDispatchPlan } from '../../../services/salesService';
+import { saveDispatchPlan, calcKgLineAmount } from '../../../services/salesService';
 import { getStockBalance } from '../../../services/stockService';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -185,9 +185,15 @@ const PlanDispatchModal = ({ isOpen, onClose, item, godowns, user, onSave }) => 
 
   const fullyPlanned = remainingQty <= 0 && !editingPlanId;
 
-  /* ── order item total value: effectiveQty × unit price ──────────────── */
+  /* ── order item total value: KG weight × unit price (₹/KG) ──────────── */
   const unitPriceNum = Number(unitPrice) || 0;
-  const totalValue = effectiveQty * unitPriceNum;
+  const totalValue = calcKgLineAmount(
+    unitPriceNum,
+    effectiveQty,
+    item.products,
+    cancelledQty === 0 ? item.Selected_Unit : null,
+    item.sales_qty,
+  );
 
   return (
     <Modal open={isOpen} onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -285,7 +291,7 @@ const PlanDispatchModal = ({ isOpen, onClose, item, godowns, user, onSave }) => 
               {/* Shared Unit Price */}
               <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
                 <label className="block text-xs font-semibold text-slate-600 mb-2">
-                  Unit Price
+                  Unit Price (₹/KG)
                   <span className="ml-1.5 text-[10px] font-normal text-slate-400">
                     (shared across all plans for this item)
                   </span>

@@ -7,6 +7,8 @@ import {
   updateGodownProductAssignments,
   getAllProducts,
   getAllGodowns,
+  getAllGodownProductLinks,
+  isMultiProductGodown,
 } from '../../../services/masterService';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -27,6 +29,8 @@ const GodownModal = ({
   const [godownType, setGodownType] = useState('Own');
   const [products, setProducts] = useState(propProducts);
   const [allGodowns, setAllGodowns] = useState(propGodowns);
+  const [godownProductLinks, setGodownProductLinks] = useState([]);
+  const [linksLoaded, setLinksLoaded] = useState(false);
   const [selectedProductIds, setSelectedProductIds] = useState([]);
   const [initialAssignedIds, setInitialAssignedIds] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
@@ -46,55 +50,112 @@ const GodownModal = ({
     }
   }, [propGodowns]);
 
-  // Fallback fetch if opened without passed props
+  // Fallback fetch if opened without passed props + always refresh godown_products links
   useEffect(() => {
-    if (isOpen) {
-      if (!propProducts || propProducts.length === 0) {
-        getAllProducts().then(setProducts).catch(() => {});
-      }
-      if (!propGodowns || propGodowns.length === 0) {
-        getAllGodowns().then(setAllGodowns).catch(() => {});
-      }
+    if (!isOpen) return;
+    let cancelled = false;
+    setLinksLoaded(false);
+
+    if (!propProducts || propProducts.length === 0) {
+      getAllProducts().then((res) => { if (!cancelled) setProducts(res); }).catch(() => {});
     }
+    if (!propGodowns || propGodowns.length === 0) {
+      getAllGodowns().then((res) => { if (!cancelled) setAllGodowns(res); }).catch(() => {});
+    }
+    getAllGodownProductLinks()
+      .then((res) => {
+        if (!cancelled) {
+          setGodownProductLinks(res || []);
+          setLinksLoaded(true);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setLinksLoaded(true);
+      });
+
+    return () => { cancelled = true; };
   }, [isOpen, propProducts, propGodowns]);
 
-  // Map of godown_id -> godown_name for status tags
-  const godownMap = useMemo(() => {
+  // Map of godown_id -> godown_name and set of multi-product godown IDs (Darba, DP, Dusera, PP)
+  const { godownMap, multiGodownIdSet } = useMemo(() => {
     const map = new Map();
+    const multiSet = new Set();
     (allGodowns || []).forEach((g) => {
-      if (g.godown_id) map.set(g.godown_id, g.name);
+      if (g.godown_id) {
+        map.set(g.godown_id, g.name);
+        if (isMultiProductGodown(g)) multiSet.add(g.godown_id);
+      }
     });
-    return map;
+    return { godownMap: map, multiGodownIdSet: multiSet };
   }, [allGodowns]);
 
-  // Initialize form state when opened or when editingGodown changes
+  // Combined product -> Set<godown_id> lookup across both models
+  const assignedGodownIdsByProduct = useMemo(() => {
+    const map = new Map();
+    const add = (productId, godownId) => {
+      if (!productId || !godownId) return;
+      if (!map.has(productId)) map.set(productId, new Set());
+      map.get(productId).add(godownId);
+    };
+    (godownProductLinks || []).forEach((link) => {
+      if (multiGodownIdSet.has(link.godown_id)) {
+        add(link.product_id, link.godown_id);
+      }
+    });
+    (products || []).forEach((p) => {
+      if (p.godown_id && !multiGodownIdSet.has(p.godown_id)) {
+        add(p.product_id, p.godown_id);
+      }
+    });
+    return map;
+  }, [godownProductLinks, products, multiGodownIdSet]);
+
+  const usesMultiTable = editingGodown
+    ? isMultiProductGodown(editingGodown.name)
+    : isMultiProductGodown(name);
+
+  // Reset form inputs when modal opens or editingGodown changes
   useEffect(() => {
     if (isOpen) {
       setName(editingGodown ? editingGodown.name || '' : '');
       setGodownType(editingGodown ? editingGodown.godown_type || 'Own' : 'Own');
       setSearchTerm('');
       setFilterTab('all');
-
-      if (editingGodown) {
-        const assignedIds = (products || [])
-          .filter((p) => p.godown_id === editingGodown.godown_id)
-          .map((p) => p.product_id);
-        setSelectedProductIds(assignedIds);
-        setInitialAssignedIds(assignedIds);
-      } else {
+      if (!editingGodown) {
         setSelectedProductIds([]);
         setInitialAssignedIds([]);
       }
     }
-  }, [isOpen, editingGodown, products]);
+  }, [isOpen, editingGodown]);
+
+  // Populate assigned products once data is loaded
+  useEffect(() => {
+    if (!isOpen || !editingGodown) return;
+    if (isMultiProductGodown(editingGodown.name)) {
+      if (!linksLoaded) return;
+      const assignedIds = Array.from(new Set(
+        (godownProductLinks || [])
+          .filter((l) => l.godown_id === editingGodown.godown_id)
+          .map((l) => l.product_id)
+      ));
+      setSelectedProductIds(assignedIds);
+      setInitialAssignedIds(assignedIds);
+    } else {
+      const assignedIds = (products || [])
+        .filter((p) => p.godown_id === editingGodown.godown_id)
+        .map((p) => p.product_id);
+      setSelectedProductIds(assignedIds);
+      setInitialAssignedIds(assignedIds);
+    }
+  }, [isOpen, editingGodown, products, godownProductLinks, linksLoaded]);
 
   // Selected Set for O(1) lookups
   const selectedSet = useMemo(() => new Set(selectedProductIds), [selectedProductIds]);
 
   // Count unassigned products
   const unassignedCount = useMemo(() => {
-    return (products || []).filter((p) => !p.godown_id).length;
-  }, [products]);
+    return (products || []).filter((p) => !assignedGodownIdsByProduct.get(p.product_id)?.size).length;
+  }, [products, assignedGodownIdsByProduct]);
 
   // Filter products by search term and filter tab
   const filteredProducts = useMemo(() => {
@@ -118,12 +179,12 @@ const GodownModal = ({
         return selectedSet.has(p.product_id);
       }
       if (filterTab === 'unassigned') {
-        return !p.godown_id && !selectedSet.has(p.product_id);
+        return !assignedGodownIdsByProduct.get(p.product_id)?.size && !selectedSet.has(p.product_id);
       }
 
       return true;
     });
-  }, [products, searchTerm, filterTab, selectedSet]);
+  }, [products, searchTerm, filterTab, selectedSet, assignedGodownIdsByProduct]);
 
   const toggleProduct = (productId) => {
     setSelectedProductIds((prev) =>
@@ -160,13 +221,18 @@ const GodownModal = ({
       if (editingGodown) {
         targetGodownId = editingGodown.godown_id;
         await updateGodown(targetGodownId, { name: trimmedName, godownType });
-        await updateGodownProductAssignments(targetGodownId, selectedProductIds, initialAssignedIds);
+        await updateGodownProductAssignments(
+          targetGodownId,
+          selectedProductIds,
+          initialAssignedIds,
+          editingGodown.name
+        );
         toast.success(`Godown updated (${selectedProductIds.length} product${selectedProductIds.length === 1 ? '' : 's'} assigned)`);
       } else {
         const newGodown = await createGodown(trimmedName);
         targetGodownId = newGodown?.godown_id;
         if (targetGodownId && selectedProductIds.length > 0) {
-          await updateGodownProductAssignments(targetGodownId, selectedProductIds, []);
+          await updateGodownProductAssignments(targetGodownId, selectedProductIds, [], trimmedName);
         }
         toast.success(`Godown created with ${selectedProductIds.length} product${selectedProductIds.length === 1 ? '' : 's'} assigned`);
       }
@@ -340,7 +406,11 @@ const GodownModal = ({
 
               {/* Products List Box */}
               <div className="max-h-60 min-h-[140px] overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100 bg-white">
-                {filteredProducts.length === 0 ? (
+                {usesMultiTable && !linksLoaded ? (
+                  <div className="py-8 text-center text-slate-400 text-xs">
+                    <p>Loading assigned products...</p>
+                  </div>
+                ) : filteredProducts.length === 0 ? (
                   <div className="py-8 text-center text-slate-400 text-xs">
                     <Layers size={24} className="mx-auto mb-1.5 text-slate-300" />
                     <p>No products found matching the criteria.</p>
@@ -348,13 +418,15 @@ const GodownModal = ({
                 ) : (
                   filteredProducts.map((p) => {
                     const isChecked = selectedSet.has(p.product_id);
+                    const assignedIds = assignedGodownIdsByProduct.get(p.product_id) || new Set();
                     const isCurrentlyThisGodown =
-                      editingGodown && p.godown_id === editingGodown.godown_id;
-                    const isOtherGodown =
-                      p.godown_id && (!editingGodown || p.godown_id !== editingGodown.godown_id);
-                    const otherGodownName = isOtherGodown
-                      ? godownMap.get(p.godown_id) || 'Another Godown'
-                      : null;
+                      editingGodown && assignedIds.has(editingGodown.godown_id);
+                    const otherGodownNames = [...assignedIds]
+                      .filter((gid) => !editingGodown || gid !== editingGodown.godown_id)
+                      .map((gid) => godownMap.get(gid))
+                      .filter(Boolean);
+                    const isOtherGodown = otherGodownNames.length > 0;
+                    const otherLabel = otherGodownNames.join(', ');
 
                     return (
                       <label
@@ -392,19 +464,22 @@ const GodownModal = ({
                         </div>
 
                         {/* Status Tag */}
-                        <div className="shrink-0">
-                          {isCurrentlyThisGodown ? (
+                        <div className="shrink-0 flex items-center gap-1">
+                          {isCurrentlyThisGodown && (
                             <span className="text-[10px] bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded font-medium">
                               Current
                             </span>
-                          ) : isOtherGodown ? (
+                          )}
+                          {isOtherGodown ? (
                             <span
                               className="text-[10px] bg-amber-50 text-amber-700 border border-amber-200 px-1.5 py-0.5 rounded font-medium"
-                              title={`Currently assigned to ${otherGodownName}. Selecting will reassign to this godown.`}
+                              title={usesMultiTable
+                                ? `Also assigned to ${otherLabel}. Selecting keeps it there too.`
+                                : `Currently assigned to ${otherLabel}.`}
                             >
-                              In: {otherGodownName}
+                              {usesMultiTable || isCurrentlyThisGodown ? `Also: ${otherLabel}` : `In: ${otherLabel}`}
                             </span>
-                          ) : (
+                          ) : !isCurrentlyThisGodown && (
                             <span className="text-[10px] bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded">
                               Unassigned
                             </span>
@@ -422,7 +497,7 @@ const GodownModal = ({
             <Button type="button" variant="outline" onClick={onClose} disabled={submitting}>
               Cancel
             </Button>
-            <Button type="submit" disabled={submitting}>
+            <Button type="submit" disabled={submitting || (usesMultiTable && !linksLoaded)}>
               {submitting
                 ? 'Saving...'
                 : editingGodown

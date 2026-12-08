@@ -13,6 +13,7 @@ import TableScrollSync from '@/components/TableScrollSync';
 import ProductImsModal, { ImsButton } from '@/components/ProductImsModal';
 import Pagination from '@/components/ui/pagination';
 import HisabSheet from './components/HisabSheet';
+import { getPageSizeOptions, resolvePageSize } from '@/lib/pagination';
 
 const formatNum = (n) => Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 const formatDate = (d) => (d ? format(new Date(d), 'dd/MM/yyyy') : '—');
@@ -189,9 +190,11 @@ const TransporterTransactions = () => {
   }, [tab, transporterRows, productRows, sortedLifts]);
 
   const activeTotalItems = activeList.length;
-  const activeTotalPages = Math.max(1, Math.ceil(activeTotalItems / itemsPerPage));
-  const activeStartIndex = activeTotalItems === 0 ? 0 : (currentPage - 1) * itemsPerPage + 1;
-  const activeEndIndex = Math.min(currentPage * itemsPerPage, activeTotalItems);
+  const pageSizeOptions = getPageSizeOptions(activeTotalItems, [25, 50, 100, 200]);
+  const effectiveItemsPerPage = resolvePageSize(itemsPerPage, activeTotalItems, [25, 50, 100, 200]);
+  const activeTotalPages = Math.max(1, Math.ceil(activeTotalItems / effectiveItemsPerPage));
+  const activeStartIndex = activeTotalItems === 0 ? 0 : (currentPage - 1) * effectiveItemsPerPage + 1;
+  const activeEndIndex = Math.min(currentPage * effectiveItemsPerPage, activeTotalItems);
 
   useEffect(() => {
     if (currentPage > activeTotalPages) {
@@ -200,9 +203,9 @@ const TransporterTransactions = () => {
   }, [currentPage, activeTotalPages]);
 
   const paginatedActiveList = useMemo(() => {
-    const start = (currentPage - 1) * itemsPerPage;
-    return activeList.slice(start, start + itemsPerPage);
-  }, [activeList, currentPage, itemsPerPage]);
+    const start = (currentPage - 1) * effectiveItemsPerPage;
+    return activeList.slice(start, start + effectiveItemsPerPage);
+  }, [activeList, currentPage, effectiveItemsPerPage]);
 
   const filteredHisabDeliveries = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -553,14 +556,14 @@ const TransporterTransactions = () => {
             <div className="flex items-center gap-2 text-xs text-slate-500 shrink-0">
               <span>Show</span>
               <select
-                value={itemsPerPage}
+                value={effectiveItemsPerPage}
                 onChange={(e) => {
                   setItemsPerPage(Number(e.target.value));
                   setCurrentPage(1);
                 }}
                 className="border border-slate-200 rounded px-2 py-1 text-xs bg-white text-slate-700 font-medium outline-none focus:ring-1 focus:ring-primary cursor-pointer"
               >
-                {[25, 50, 100, 200].map(size => (
+                {pageSizeOptions.map(size => (
                   <option key={size} value={size}>{size}</option>
                 ))}
               </select>
