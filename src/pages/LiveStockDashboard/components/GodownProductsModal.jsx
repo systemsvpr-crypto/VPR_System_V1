@@ -6,6 +6,8 @@ import { Input } from '@/components/ui/input';
 import { format } from 'date-fns';
 
 const formatNum = (n) => Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+const hasStockIn = (r) => Number(r.stockIn || 0) > 0;
+const hasStockOut = (r) => Number(r.stockOut || 0) > 0;
 
 // Every product's Opening / Stock In / Stock Out / Closing for one godown on
 // the dashboard's date — opened by clicking a row in Godown Summary.
@@ -15,6 +17,7 @@ const GodownProductsModal = ({ godown, date, loadAllProducts, onClose }) => {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
+  const [stockFilter, setStockFilter] = useState('all'); // 'all' | 'in' | 'out' | 'in_out'
 
   const isDirect = Boolean(godown?.isDirect || godown?.godownName?.trim().toLowerCase() === 'direct');
 
@@ -22,6 +25,7 @@ const GodownProductsModal = ({ godown, date, loadAllProducts, onClose }) => {
     if (!godown) return;
     let cancelled = false;
     setSearch('');
+    setStockFilter('all');
     setLoading(true);
     loadAllProducts(date)
       .then(products => {
@@ -48,10 +52,48 @@ const GodownProductsModal = ({ godown, date, loadAllProducts, onClose }) => {
     return () => { cancelled = true; };
   }, [godown, date, isDirect, loadAllProducts]);
 
-  const filtered = useMemo(() => {
+  const searchedRows = useMemo(() => {
     const term = search.trim().toLowerCase();
     return term ? rows.filter(r => r.productName.toLowerCase().includes(term)) : rows;
   }, [rows, search]);
+
+  const filterCounts = useMemo(() => {
+    let inCount = 0;
+    let outCount = 0;
+    let movementCount = 0;
+    for (const r of searchedRows) {
+      const i = hasStockIn(r);
+      const o = hasStockOut(r);
+      if (i) inCount++;
+      if (o) outCount++;
+      if (i || o) movementCount++;
+    }
+    return { all: searchedRows.length, in: inCount, out: outCount, in_out: movementCount };
+  }, [searchedRows]);
+
+  const filtered = useMemo(() => {
+    if (stockFilter === 'in') return searchedRows.filter(hasStockIn);
+    if (stockFilter === 'out') return searchedRows.filter(hasStockOut);
+    if (stockFilter === 'in_out') return searchedRows.filter(r => hasStockIn(r) || hasStockOut(r));
+    return searchedRows;
+  }, [searchedRows, stockFilter]);
+
+  const filterOptions = useMemo(() => {
+    const opts = [
+      { key: 'all', label: 'All', activeClass: 'bg-slate-800 text-white border-slate-800', idleClass: 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200/70' },
+      { key: 'in', label: 'Stock In', activeClass: 'bg-green-600 text-white border-green-600', idleClass: 'bg-green-50 text-green-700 border-green-200 hover:bg-green-100' },
+      { key: 'out', label: 'Stock Out', activeClass: 'bg-red-500 text-white border-red-500', idleClass: 'bg-red-50 text-red-600 border-red-200 hover:bg-red-100' },
+    ];
+    if (!isDirect) {
+      opts.push({
+        key: 'in_out',
+        label: 'In / Out',
+        activeClass: 'bg-primary text-white border-primary',
+        idleClass: 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200/70',
+      });
+    }
+    return opts;
+  }, [isDirect]);
 
   const totals = useMemo(() => filtered.reduce((acc, r) => ({
     opening: acc.opening + r.opening,
@@ -80,12 +122,36 @@ const GodownProductsModal = ({ godown, date, loadAllProducts, onClose }) => {
         </ModalHeader>
         <ModalBody>
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <div className="relative w-full sm:w-64">
-              <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
-              <Input placeholder="Search products..." value={search} onChange={(e) => setSearch(e.target.value)} className="pl-8 h-9 w-full" />
+            <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+              <div className="relative w-full sm:w-56 shrink-0">
+                <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                <Input placeholder="Search products..." value={search} onChange={(e) => setSearch(e.target.value)} className="pl-8 h-9 w-full" />
+              </div>
+
+              {!loading && rows.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by stock movement">
+                  {filterOptions.map(opt => {
+                    const active = stockFilter === opt.key;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setStockFilter(prev => (prev === opt.key && opt.key !== 'all' ? 'all' : opt.key))}
+                        className={`h-8 px-2.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap tabular-nums ${
+                          active ? opt.activeClass : opt.idleClass
+                        }`}
+                      >
+                        {opt.label} ({filterCounts[opt.key]})
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
+
             {!loading && (
-              <span className="text-xs text-slate-500 font-medium">
+              <span className="text-xs text-slate-500 font-medium shrink-0">
                 {filtered.length} product{filtered.length !== 1 ? 's' : ''}
               </span>
             )}
@@ -98,11 +164,19 @@ const GodownProductsModal = ({ godown, date, loadAllProducts, onClose }) => {
             </div>
           ) : filtered.length === 0 ? (
             <div className="py-12 text-center text-sm text-slate-400">
-              {search
-                ? 'No products match your search.'
-                : isDirect
-                  ? 'No stock in/out movement in Direct on this date.'
-                  : 'No stock or movement in this godown on this date.'}
+              {search && stockFilter !== 'all'
+                ? 'No products match your search and filter.'
+                : search
+                  ? 'No products match your search.'
+                  : stockFilter === 'in'
+                    ? 'No products with Stock In on this date.'
+                    : stockFilter === 'out'
+                      ? 'No products with Stock Out on this date.'
+                      : stockFilter === 'in_out'
+                        ? 'No products with Stock In or Stock Out on this date.'
+                        : isDirect
+                          ? 'No stock in/out movement in Direct on this date.'
+                          : 'No stock or movement in this godown on this date.'}
             </div>
           ) : (
             <div className="border border-slate-200 rounded-lg overflow-auto max-h-[55vh]">

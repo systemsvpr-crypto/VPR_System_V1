@@ -1,4 +1,4 @@
-import { Edit2, Users, Eye } from 'lucide-react';
+import { Edit2, Users, Eye, ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import useAuthStore from '../../../store/authStore';
 import { canEditOrDelete } from '../../../lib/permissions';
@@ -18,7 +18,7 @@ const EmptyRow = ({ message }) => (
   </td></tr>
 );
 
-const UserRow = ({ user, onEdit, onView }) => {
+const UserRow = ({ user, onEdit, onView, onManageAccess }) => {
   const { user: currentUser } = useAuthStore();
   const canModify = canEditOrDelete(currentUser);
 
@@ -57,6 +57,12 @@ const UserRow = ({ user, onEdit, onView }) => {
             className="p-1.5 text-slate-400 hover:text-primary hover:bg-primary/5 rounded transition-all" title="View Details">
             <Eye size={16} />
           </Button>
+          {onManageAccess && (
+            <Button variant="ghost" size="icon" type="button" onClick={onManageAccess}
+              className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded transition-all" title="Manage Page Access">
+              <ShieldCheck size={16} />
+            </Button>
+          )}
           {canModify && (
             <Button variant="ghost" size="icon" type="button" onClick={onEdit}
               className="p-1.5 text-slate-400 hover:text-primary hover:bg-primary/5 rounded transition-all" title="Edit User">
@@ -69,7 +75,7 @@ const UserRow = ({ user, onEdit, onView }) => {
   );
 };
 
-const MobileUserCard = ({ user, onEdit }) => {
+const MobileUserCard = ({ user, onEdit, onManageAccess }) => {
   const { user: currentUser } = useAuthStore();
   const canModify = canEditOrDelete(currentUser);
 
@@ -89,12 +95,20 @@ const MobileUserCard = ({ user, onEdit }) => {
           </div>
         </div>
       </div>
-      {canModify && (
-        <Button variant="ghost" size="icon" type="button" onClick={onEdit}
-          className="text-slate-400 hover:text-primary hover:bg-primary/5 rounded-full transition-colors">
-          <Edit2 size={18} />
-        </Button>
-      )}
+      <div className="flex items-center gap-1">
+        {onManageAccess && (
+          <Button variant="ghost" size="icon" type="button" onClick={onManageAccess}
+            className="text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-full transition-colors" title="Manage Page Access">
+            <ShieldCheck size={18} />
+          </Button>
+        )}
+        {canModify && (
+          <Button variant="ghost" size="icon" type="button" onClick={onEdit}
+            className="text-slate-400 hover:text-primary hover:bg-primary/5 rounded-full transition-colors">
+            <Edit2 size={18} />
+          </Button>
+        )}
+      </div>
     </div>
   );
 };

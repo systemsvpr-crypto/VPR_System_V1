@@ -165,6 +165,7 @@ const DataTable = ({
 };
 
 const areEqual = (prevProps, nextProps) => {
+  if (prevProps.renderKey !== nextProps.renderKey) return false;
   // Compare scalar props
   if (prevProps.hidePagination !== nextProps.hidePagination) return false;
   if (prevProps.currentPage !== nextProps.currentPage) return false;

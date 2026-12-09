@@ -780,6 +780,349 @@ export const editTransfer = async (pairId, updates, created_by) => {
   return newTxns;
 };
 
+export const EDITABLE_TXN_TYPES = [
+  'IN_FACTORY',
+  'PRODUCTION_IN',
+  'OUT_GODOWN',
+  'TRANSFER_OUT',
+  'TRANSFER_IN',
+  'ADJUSTMENT_IN',
+  'ADJUSTMENT_OUT',
+  'OPEN_STOCK',
+  'PURCHASE_IN',
+];
+
+export const isEditableTxnType = (txnType) => EDITABLE_TXN_TYPES.includes(txnType);
+
+const getShiftOrderPriority = (item) => {
+  if (item.kind === 'transfer') return 2;
+  const t = item.txn.txn_type;
+  if (t === 'OPEN_STOCK') return 0;
+  if (['IN_FACTORY', 'PRODUCTION_IN', 'PURCHASE_IN', 'ADJUSTMENT_IN'].includes(t)) return 1;
+  return 3;
+};
+
+const prepareBulkShiftPlan = async (txnIds, targetDate) => {
+  const uniqueIds = [...new Set((txnIds || []).filter(Boolean))];
+  if (uniqueIds.length === 0) throw new Error('No transactions selected.');
+  if (!targetDate || !/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+    throw new Error('Please select a valid target date.');
+  }
+  const today = getTodayLocal();
+  if (targetDate > today) throw new Error('Target date cannot be in the future.');
+
+  const selectedRows = await fetchAllRowsInChunks(uniqueIds, (chunk) =>
+    supabase
+      .from('transactions')
+      .select(`
+        *,
+        products ( name, unit, allow_negative_stock ),
+        godowns ( name ),
+        dispatch_plans ( dispatch_date )
+      `)
+      .in('txn_id', chunk)
+      .eq('is_void', false)
+  );
+
+  if (selectedRows.length === 0) throw new Error('Selected transactions were not found or already voided.');
+
+  const pairIds = [...new Set(selectedRows.map((r) => r.pair_id).filter(Boolean))];
+  let allRows = [...selectedRows];
+  if (pairIds.length > 0) {
+    const pairRows = await fetchAllRowsInChunks(pairIds, (chunk) =>
+      supabase
+        .from('transactions')
+        .select(`
+          *,
+          products ( name, unit, allow_negative_stock ),
+          godowns ( name ),
+          dispatch_plans ( dispatch_date )
+        `)
+        .in('pair_id', chunk)
+        .eq('is_void', false)
+    );
+    const seen = new Set(allRows.map((r) => r.txn_id));
+    for (const r of pairRows) {
+      if (!seen.has(r.txn_id)) {
+        seen.add(r.txn_id);
+        allRows.push(r);
+      }
+    }
+  }
+
+  for (const row of allRows) {
+    if (!isEditableTxnType(row.txn_type)) {
+      throw new Error(`Transaction type ${row.txn_type.replace(/_/g, ' ')} cannot be edited in bulk.`);
+    }
+  }
+
+  const transferMap = new Map();
+  const items = [];
+
+  for (const row of allRows) {
+    if (row.pair_id) {
+      if (!transferMap.has(row.pair_id)) transferMap.set(row.pair_id, []);
+      transferMap.get(row.pair_id).push(row);
+    } else {
+      items.push({
+        kind: 'single',
+        key: row.txn_id,
+        txn: row,
+        currentDate: row.txn_date,
+        displayDate: row.dispatch_plans?.dispatch_date || row.txn_date,
+        createdAt: row.created_at || '',
+      });
+    }
+  }
+
+  for (const [pairId, legs] of transferMap.entries()) {
+    const outLeg = legs.find((l) => l.txn_type === 'TRANSFER_OUT');
+    const inLeg = legs.find((l) => l.txn_type === 'TRANSFER_IN');
+    if (!outLeg || !inLeg) {
+      throw new Error('One of the selected transfers is missing a matching pair leg.');
+    }
+    items.push({
+      kind: 'transfer',
+      key: pairId,
+      pair_id: pairId,
+      outLeg,
+      inLeg,
+      currentDate: outLeg.txn_date,
+      displayDate: outLeg.txn_date,
+      createdAt: outLeg.created_at || '',
+    });
+  }
+
+  const itemsToShift = [];
+  const skippedItems = [];
+
+  for (const item of items) {
+    const needsShift = item.kind === 'transfer'
+      ? (item.outLeg.txn_date !== targetDate || item.inLeg.txn_date !== targetDate)
+      : (item.txn.txn_date !== targetDate || (item.txn.dispatch_plan_id && item.displayDate !== targetDate));
+    if (needsShift) {
+      itemsToShift.push(item);
+    } else {
+      skippedItems.push(item);
+    }
+  }
+
+  // Order INs before Transfers before OUTs so same-day running balances on
+  // targetDate never transiently dip below zero when shifting both IN and OUT.
+  itemsToShift.sort((a, b) => {
+    const pDiff = getShiftOrderPriority(a) - getShiftOrderPriority(b);
+    if (pDiff !== 0) return pDiff;
+    if (a.currentDate !== b.currentDate) return a.currentDate < b.currentDate ? -1 : 1;
+    return a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0;
+  });
+
+  const baseMs = Date.now();
+  let step = 0;
+  const groupMap = new Map();
+
+  const registerRowForFsg = (oldRow, simCreatedAt) => {
+    const key = `${oldRow.product_id}|${oldRow.godown_id}`;
+    if (!groupMap.has(key)) {
+      groupMap.set(key, {
+        product_id: oldRow.product_id,
+        godown_id: oldRow.godown_id,
+        productName: oldRow.products?.name || 'Product',
+        godownName: oldRow.godowns?.name || 'Godown',
+        minOldDate: oldRow.txn_date,
+        removeTxnIds: [],
+        addRows: [],
+      });
+    }
+    const g = groupMap.get(key);
+    if (oldRow.txn_date < g.minOldDate) g.minOldDate = oldRow.txn_date;
+    g.removeTxnIds.push(oldRow.txn_id);
+    g.addRows.push({
+      txn_id: `new-shift-${oldRow.txn_id}`,
+      product_id: oldRow.product_id,
+      godown_id: oldRow.godown_id,
+      txn_date: targetDate,
+      txn_type: oldRow.txn_type,
+      qty: Number(oldRow.qty),
+      created_at: simCreatedAt,
+    });
+  };
+
+  for (const item of itemsToShift) {
+    if (item.kind === 'transfer') {
+      item.simCreatedAtOut = new Date(baseMs + step * 10).toISOString();
+      step += 1;
+      item.simCreatedAtIn = new Date(baseMs + step * 10).toISOString();
+      step += 1;
+      registerRowForFsg(item.outLeg, item.simCreatedAtOut);
+      registerRowForFsg(item.inLeg, item.simCreatedAtIn);
+    } else {
+      item.simCreatedAt = new Date(baseMs + step * 10).toISOString();
+      step += 1;
+      registerRowForFsg(item.txn, item.simCreatedAt);
+    }
+  }
+
+  const fsgResults = await Promise.all(
+    Array.from(groupMap.values()).map(async (g) => {
+      const fromDate = targetDate < g.minOldDate ? targetDate : g.minOldDate;
+      const res = await runFSG(g.product_id, g.godown_id, fromDate, {
+        removeTxnIds: g.removeTxnIds,
+        addRows: g.addRows,
+      });
+      return { ...res, productName: g.productName, godownName: g.godownName };
+    })
+  );
+
+  const fsgErrors = fsgResults
+    .filter((r) => !r.passed)
+    .map((r) => ({
+      productName: r.productName,
+      godownName: r.godownName,
+      message: `${r.productName} (${r.godownName}): ${r.message}`,
+    }));
+
+  return {
+    items,
+    itemsToShift,
+    skippedItems,
+    fsgErrors,
+    passed: fsgErrors.length === 0,
+  };
+};
+
+export const previewBulkDateShift = async (txnIds, targetDate) => {
+  return prepareBulkShiftPlan(txnIds, targetDate);
+};
+
+export const bulkShiftTransactionDates = async (txnIds, targetDate, created_by) => {
+  const plan = await prepareBulkShiftPlan(txnIds, targetDate);
+  if (!plan.passed) {
+    throw new Error(plan.fsgErrors[0]?.message || 'Stock validation failed for selected date.');
+  }
+  if (plan.itemsToShift.length === 0) {
+    return { shiftedCount: 0, shiftedRows: 0, skippedCount: plan.skippedItems.length };
+  }
+
+  const today = getTodayLocal();
+  const back_dated = targetDate < today;
+  const voidReason = 'Bulk date shift via correction';
+
+  // Pre-fetch linked purchase lifts before mutating anything
+  const purchaseRows = plan.itemsToShift
+    .filter((i) => i.kind === 'single' && i.txn.txn_type === 'PURCHASE_IN' && i.txn.lifting_number)
+    .map((i) => i.txn);
+  const linkedLiftDeliveryIds = new Set();
+  for (const row of purchaseRows) {
+    const lift = await findLiftForPurchaseTxn(row);
+    if (lift?.delivery_id) linkedLiftDeliveryIds.add(lift.delivery_id);
+  }
+
+  const oldIdsToVoid = [];
+  const newPayloads = [];
+  const dispatchPlanIds = new Set();
+
+  // PostgREST bulk inserts require every row in a batch to have identical keys.
+  const buildShiftedTxnPayload = (orig, { txnType = orig.txn_type, pairId = null, createdAt }) => ({
+    product_id: orig.product_id,
+    godown_id: orig.godown_id,
+    txn_date: targetDate,
+    txn_type: txnType,
+    qty: Number(orig.qty),
+    is_void: false,
+    pair_id: pairId,
+    ref_txn_id: orig.txn_id,
+    created_by: created_by ?? null,
+    back_dated,
+    created_at: createdAt,
+    dispatch_plan_id: orig.dispatch_plan_id ?? null,
+    dispatch_number: orig.dispatch_number ?? null,
+    lifting_number: orig.lifting_number ?? null,
+    lr_number: orig.lr_number ?? null,
+    vehicle_number: orig.vehicle_number ?? null,
+  });
+
+  for (const item of plan.itemsToShift) {
+    if (item.kind === 'transfer') {
+      const newPairId = crypto.randomUUID();
+      oldIdsToVoid.push(item.outLeg.txn_id, item.inLeg.txn_id);
+      newPayloads.push(
+        buildShiftedTxnPayload(item.outLeg, { txnType: 'TRANSFER_OUT', pairId: newPairId, createdAt: item.simCreatedAtOut }),
+        buildShiftedTxnPayload(item.inLeg, { txnType: 'TRANSFER_IN', pairId: newPairId, createdAt: item.simCreatedAtIn }),
+      );
+    } else {
+      const orig = item.txn;
+      oldIdsToVoid.push(orig.txn_id);
+      if (orig.dispatch_plan_id) {
+        dispatchPlanIds.add(orig.dispatch_plan_id);
+      }
+      newPayloads.push(buildShiftedTxnPayload(orig, { createdAt: item.simCreatedAt }));
+    }
+  }
+
+  const VOID_CHUNK = 150;
+  const voidedChunks = [];
+  try {
+    for (let i = 0; i < oldIdsToVoid.length; i += VOID_CHUNK) {
+      const chunk = oldIdsToVoid.slice(i, i + VOID_CHUNK);
+      const { error: voidErr } = await supabase
+        .from('transactions')
+        .update({ is_void: true, void_reason: voidReason })
+        .in('txn_id', chunk);
+      if (voidErr) throw voidErr;
+      voidedChunks.push(chunk);
+    }
+
+    const INSERT_CHUNK = 500;
+    for (let i = 0; i < newPayloads.length; i += INSERT_CHUNK) {
+      const chunk = newPayloads.slice(i, i + INSERT_CHUNK);
+      const { error: insertErr } = await supabase
+        .from('transactions')
+        .insert(chunk);
+      if (insertErr) throw insertErr;
+    }
+  } catch (err) {
+    // Best-effort rollback of voided rows if insert failed
+    for (const chunk of voidedChunks) {
+      await supabase
+        .from('transactions')
+        .update({ is_void: false, void_reason: null })
+        .in('txn_id', chunk);
+    }
+    throw err;
+  }
+
+  if (linkedLiftDeliveryIds.size > 0) {
+    const deliveryIds = [...linkedLiftDeliveryIds];
+    for (let i = 0; i < deliveryIds.length; i += VOID_CHUNK) {
+      const chunk = deliveryIds.slice(i, i + VOID_CHUNK);
+      const { error: liftErr } = await supabase
+        .from('purchase_deliveries')
+        .update({ receiving_date: targetDate })
+        .in('delivery_id', chunk);
+      if (liftErr) throw new Error(`Transactions shifted, but linked lift dates failed to update: ${liftErr.message}`);
+    }
+  }
+
+  if (dispatchPlanIds.size > 0) {
+    const planIds = [...dispatchPlanIds];
+    const nowIso = new Date().toISOString();
+    for (let i = 0; i < planIds.length; i += VOID_CHUNK) {
+      const chunk = planIds.slice(i, i + VOID_CHUNK);
+      const { error: planErr } = await supabase
+        .from('dispatch_plans')
+        .update({ dispatch_date: targetDate, updated_at: nowIso })
+        .in('plan_id', chunk);
+      if (planErr) throw new Error(`Transactions shifted, but linked dispatch plan dates failed to update: ${planErr.message}`);
+    }
+  }
+
+  return {
+    shiftedCount: plan.itemsToShift.length,
+    shiftedRows: newPayloads.length,
+    skippedCount: plan.skippedItems.length,
+  };
+};
+
 export const voidTransaction = async (txnId, reason, created_by) => {
   if (!reason || !reason.trim()) throw new Error('A reason is required to void a transaction.');
 

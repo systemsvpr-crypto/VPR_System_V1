@@ -33,10 +33,13 @@ const TransferModal = ({ isOpen, onClose, products, godowns, productStockMap = {
   const [impactData, setImpactData] = useState(null);
   const [impactStatus, setImpactStatus] = useState('idle');
 
-  // Grouping-picker state — which Grouping is chosen, and
-  // per-product-in-that-grouping { checked, qty } selections.
+  // Grouping-picker state — which Grouping is chosen, bulk From/To Godown
+  // defaults for checked rows, and per-product-in-that-grouping
+  // { checked, from_godown_id, to_godown_id, qty } selections.
   const [selectedGrouping, setSelectedGrouping] = useState('');
   const [groupingRows, setGroupingRows] = useState({});
+  const [bulkFromGodown, setBulkFromGodown] = useState('');
+  const [bulkToGodown, setBulkToGodown] = useState('');
 
   const isEditing = !!editingTransaction;
   const useGroupingPicker = !isEditing;
@@ -69,6 +72,8 @@ const TransferModal = ({ isOpen, onClose, products, godowns, productStockMap = {
       setForm({ product_id: '', from_godown_id: '', to_godown_id: '', qty: '', txn_date: new Date().toISOString().split('T')[0] });
       setSelectedGrouping('');
       setGroupingRows({});
+      setBulkFromGodown('');
+      setBulkToGodown('');
       setStockBalance(null);
       setImpactData(null);
       setImpactStatus('idle');
@@ -175,25 +180,72 @@ const TransferModal = ({ isOpen, onClose, products, godowns, productStockMap = {
   const handleGroupingChange = (value) => {
     setSelectedGrouping(value);
     setGroupingRows({});
+    setBulkFromGodown('');
+    setBulkToGodown('');
+  };
+
+  const applyBulkDefaultsToRow = (row) => {
+    const next = { ...row, checked: true };
+    if (!next.from_godown_id && bulkFromGodown && next.to_godown_id !== bulkFromGodown) {
+      next.from_godown_id = bulkFromGodown;
+    }
+    if (!next.to_godown_id && bulkToGodown && next.from_godown_id !== bulkToGodown) {
+      next.to_godown_id = bulkToGodown;
+    }
+    return next;
   };
 
   const toggleGroupingProduct = (productId) => {
-    setGroupingRows(prev => ({
-      ...prev,
-      [productId]: { ...prev[productId], checked: !prev[productId]?.checked },
-    }));
+    setGroupingRows(prev => {
+      const current = prev[productId] || {};
+      const nextChecked = !current.checked;
+      return {
+        ...prev,
+        [productId]: nextChecked ? applyBulkDefaultsToRow(current) : { ...current, checked: false },
+      };
+    });
   };
 
-  const allGroupingProductsChecked = groupingProducts.length > 0 && groupingProducts.every(p => groupingRows[p.product_id]?.checked);
+  const checkedGroupingCount = groupingProducts.filter(p => groupingRows[p.product_id]?.checked).length;
+  const allGroupingProductsChecked = groupingProducts.length > 0 && checkedGroupingCount === groupingProducts.length;
 
   const toggleSelectAllGroupingProducts = (selectAll) => {
     setGroupingRows(prev => {
       const next = { ...prev };
       groupingProducts.forEach(p => {
-        next[p.product_id] = { ...next[p.product_id], checked: selectAll };
+        const current = next[p.product_id] || {};
+        next[p.product_id] = selectAll ? applyBulkDefaultsToRow(current) : { ...current, checked: false };
       });
       return next;
     });
+  };
+
+  const applyBulkGodownField = (field, oppositeField, godownId) => {
+    setGroupingRows(prev => {
+      const next = { ...prev };
+      groupingProducts.forEach(p => {
+        const current = next[p.product_id];
+        if (!current?.checked) return;
+        next[p.product_id] = {
+          ...current,
+          [field]: godownId,
+          ...(current[oppositeField] === godownId ? { [oppositeField]: '' } : {}),
+        };
+      });
+      return next;
+    });
+  };
+
+  const handleBulkFromGodownChange = (godownId) => {
+    setBulkFromGodown(godownId);
+    if (bulkToGodown === godownId) setBulkToGodown('');
+    applyBulkGodownField('from_godown_id', 'to_godown_id', godownId);
+  };
+
+  const handleBulkToGodownChange = (godownId) => {
+    setBulkToGodown(godownId);
+    if (bulkFromGodown === godownId) setBulkFromGodown('');
+    applyBulkGodownField('to_godown_id', 'from_godown_id', godownId);
   };
 
   const setGroupingQty = (productId, value) => {
@@ -347,6 +399,36 @@ const TransferModal = ({ isOpen, onClose, products, godowns, productStockMap = {
                     </div>
                     {selectedGrouping && (
                       <div className="border border-slate-200 rounded-lg overflow-hidden">
+                        <div className={`px-3 py-2.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 ${checkedGroupingCount > 0 ? 'bg-amber-50/70' : 'bg-slate-50/80'}`}>
+                          <div className="text-xs font-medium text-slate-700">
+                            {checkedGroupingCount > 0 ? (
+                              <span>
+                                Apply to <span className="font-semibold text-amber-700">{checkedGroupingCount}</span> selected product{checkedGroupingCount === 1 ? '' : 's'}:
+                              </span>
+                            ) : (
+                              <span className="text-slate-500">Bulk From / To Godown (applies to checked rows):</span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <Dropdown
+                              value={bulkFromGodown}
+                              onValueChange={handleBulkFromGodownChange}
+                              options={sortedGodowns.filter(g => g.godown_id !== bulkToGodown).map(g => ({ value: g.godown_id, label: g.name }))}
+                              placeholder="From Godown..."
+                              searchPlaceholder="Search godowns..."
+                              className="w-36 h-8 text-xs bg-white"
+                            />
+                            <span className="text-slate-400 text-xs">→</span>
+                            <Dropdown
+                              value={bulkToGodown}
+                              onValueChange={handleBulkToGodownChange}
+                              options={sortedGodowns.filter(g => g.godown_id !== bulkFromGodown).map(g => ({ value: g.godown_id, label: g.name }))}
+                              placeholder="To Godown..."
+                              searchPlaceholder="Search godowns..."
+                              className="w-36 h-8 text-xs bg-white"
+                            />
+                          </div>
+                        </div>
                         <div className="max-h-64 overflow-y-auto">
                           <table className="w-full text-sm text-left">
                             <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold text-xs sticky top-0">

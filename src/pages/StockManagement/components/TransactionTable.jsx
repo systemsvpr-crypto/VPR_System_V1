@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { Filter, Pencil, Trash2 } from 'lucide-react';
 import { DatePicker } from '@/components/ui/date-picker';
 import {
@@ -8,6 +9,7 @@ import DataTable from '@/components/DataTable';
 import { formatQty } from '@/lib/qty';
 import useAuthStore from '../../../store/authStore';
 import { canEditOrDelete } from '@/lib/permissions';
+import { isEditableTxnType } from '../../../services/stockService';
 
 // Transactions are only ever filtered by a real "own" godown, not a
 // transporter's auto-created stock-tracking godown — so keep those out of
@@ -52,7 +54,7 @@ const TransactionFilters = ({ filters, onChange, products, godowns }) => (
   </div>
 );
 
-const canEdit = (type) => ['IN_FACTORY', 'PRODUCTION_IN', 'OUT_GODOWN', 'TRANSFER_OUT', 'TRANSFER_IN', 'ADJUSTMENT_IN', 'ADJUSTMENT_OUT', 'OPEN_STOCK', 'PURCHASE_IN'].includes(type);
+const canEdit = (type) => isEditableTxnType(type);
 
 // A dispatch (OUT_GODOWN) posts its stock-ledger txn_date on the day it was
 // planned/completed (capped at today, per the DB's txn_date <= CURRENT_DATE
@@ -66,6 +68,7 @@ const TransactionTable = ({
   transactions, totalItems, searchTerm, loading, onEdit, onDelete,
   currentPage, totalPages, pageSize, onPageChange, onPageSizeChange,
   balances = {}, balanceScope = 'product',
+  selectedIds = new Set(), onToggleSelect, onToggleSelectAll,
 }) => {
   // Balance = stock after this row: the product's total across all godowns,
   // or — with a godown filter on — its stock in that godown.
@@ -75,6 +78,19 @@ const TransactionTable = ({
   };
   const { user } = useAuthStore();
   const userCanEdit = canEditOrDelete(user);
+  const showSelection = userCanEdit && typeof onToggleSelect === 'function';
+
+  const editableVisible = transactions.filter((t) => canEdit(t.txn_type));
+  const selectedVisibleCount = editableVisible.filter((t) => selectedIds.has(t.txn_id)).length;
+  const allVisibleSelected = editableVisible.length > 0 && selectedVisibleCount === editableVisible.length;
+  const someVisibleSelected = selectedVisibleCount > 0 && !allVisibleSelected;
+
+  const selectAllRef = useRef(null);
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = someVisibleSelected;
+    }
+  }, [someVisibleSelected]);
 
   if (loading) {
     return (
@@ -99,10 +115,28 @@ const TransactionTable = ({
     );
   }
 
+  const renderKey = `${transactions.map((t) => (selectedIds.has(t.txn_id) ? '1' : '0')).join('')}|${balanceScope}|${Object.keys(balances).length}`;
+
   return (
     <div className="flex-1 flex flex-col">
       <DataTable
+        renderKey={renderKey}
         headers={[
+          ...(showSelection ? [{
+            label: (
+              <input
+                ref={selectAllRef}
+                type="checkbox"
+                checked={allVisibleSelected}
+                disabled={editableVisible.length === 0}
+                onMouseDown={(e) => e.stopPropagation()}
+                onChange={(e) => onToggleSelectAll?.(editableVisible, e.target.checked)}
+                title="Select all editable rows on this page"
+                className="w-4 h-4 rounded border-slate-300 text-primary focus:ring-primary cursor-pointer align-middle"
+              />
+            ),
+            className: 'text-center w-10',
+          }] : []),
           { label: 'Date', className: 'text-center' },
           { label: 'Product Name', className: 'text-center' },
           { label: 'Unit', className: 'text-center' },
@@ -114,8 +148,26 @@ const TransactionTable = ({
           ...(userCanEdit ? [{ label: 'Actions', className: 'text-center w-20' }] : [])
         ]}
         data={transactions}
-        renderRow={(t) => (
-          <tr key={t.txn_id} className="hover:bg-slate-50 transition-colors group text-xs">
+        renderRow={(t) => {
+          const editable = canEdit(t.txn_type);
+          const isSelected = selectedIds.has(t.txn_id);
+          return (
+          <tr key={t.txn_id} className={`hover:bg-slate-50 transition-colors group text-xs ${isSelected ? 'bg-blue-50/50' : ''}`}>
+            {showSelection && (
+              <td className="px-4 py-3 text-center" onMouseDown={(e) => e.stopPropagation()}>
+                {editable ? (
+                  <input
+                    type="checkbox"
+                    checked={isSelected}
+                    onChange={() => onToggleSelect(t)}
+                    aria-label={`Select transaction ${t.products?.name || ''}`}
+                    className="w-4 h-4 rounded border-slate-300 text-primary focus:ring-primary cursor-pointer align-middle"
+                  />
+                ) : (
+                  <span className="text-slate-300">—</span>
+                )}
+              </td>
+            )}
             <td className="px-4 py-3 text-center text-slate-600">{displayDate(t)}</td>
             <td className="px-4 py-3 text-center font-medium text-slate-800">{t.products?.name || '-'}</td>
             <td className="px-4 py-3 text-center">
@@ -153,7 +205,7 @@ const TransactionTable = ({
             </td>
             {userCanEdit && (
             <td className="px-4 py-3 text-center">
-              {canEdit(t.txn_type) ? (
+              {editable ? (
                 <div className="flex items-center justify-center gap-1">
                   <button
                     type="button"
@@ -178,10 +230,25 @@ const TransactionTable = ({
             </td>
             )}
           </tr>
-        )}
-        renderCard={(t) => (
-          <div key={t.txn_id} className="bg-white p-3 rounded-xl border border-slate-200 shadow-sm flex flex-col gap-2">
-            <div className="font-semibold text-slate-800 text-xs">{t.products?.name || '-'}</div>
+          );
+        }}
+        renderCard={(t) => {
+          const editable = canEdit(t.txn_type);
+          const isSelected = selectedIds.has(t.txn_id);
+          return (
+          <div key={t.txn_id} className={`bg-white p-3 rounded-xl border shadow-sm flex flex-col gap-2 ${isSelected ? 'border-primary/50 bg-blue-50/30' : 'border-slate-200'}`}>
+            <div className="flex items-start justify-between gap-2">
+              <div className="font-semibold text-slate-800 text-xs">{t.products?.name || '-'}</div>
+              {showSelection && editable && (
+                <input
+                  type="checkbox"
+                  checked={isSelected}
+                  onChange={() => onToggleSelect(t)}
+                  aria-label={`Select transaction ${t.products?.name || ''}`}
+                  className="w-4 h-4 rounded border-slate-300 text-primary focus:ring-primary cursor-pointer shrink-0"
+                />
+              )}
+            </div>
             <div className="text-xs text-slate-500 flex justify-between">
               <span>{displayDate(t)}</span>
               <span className={`font-medium ${
@@ -208,7 +275,7 @@ const TransactionTable = ({
                 t.txn_type === 'PURCHASE_IN' ? 'bg-teal-50 text-teal-700' :
                 'bg-slate-50 text-slate-600'
               }`}>{t.txn_type === 'IN_FACTORY' ? 'GODOWN IN' : t.txn_type.replace(/_/g, ' ')}</span>
-              {userCanEdit && canEdit(t.txn_type) && (
+              {userCanEdit && editable && (
                 <div className="flex items-center gap-2">
                   <button onClick={() => onEdit(t)} className="p-1 rounded hover:bg-slate-100 text-slate-400"><Pencil size={13} /></button>
                   <button onClick={() => onDelete(t)} className="p-1 rounded hover:bg-red-50 text-slate-400 hover:text-red-600" title="Delete transaction"><Trash2 size={13} /></button>
@@ -216,7 +283,8 @@ const TransactionTable = ({
               )}
             </div>
           </div>
-        )}
+          );
+        }}
         currentPage={currentPage}
         totalPages={totalPages}
         itemsPerPage={pageSize}

@@ -532,21 +532,73 @@ export const updateProduct = async ({ product_id, name, unit, allow_negative_sto
   return data;
 };
 
-// Removes a product_groups row once nothing references it any more: no
+const IN_CHUNK_SIZE = 150;
+
+const mutateInChunks = async (ids, chunkFn) => {
+  for (let i = 0; i < ids.length; i += IN_CHUNK_SIZE) {
+    const { error } = await chunkFn(ids.slice(i, i + IN_CHUNK_SIZE));
+    if (error) throw error;
+  }
+};
+
+// Removes product_groups rows once nothing references them any more: no
 // product is still auto-linked via group_id, AND it has no manual
 // membership via product_group_members either — that join table backs the
 // separate, manually-curated "Product Grouping" tab, so a group someone set
 // up there is never deleted out from under them just because its
 // auto-linked products happened to all get deleted.
-const deleteGroupIfOrphaned = async (group_id) => {
-  const [{ count: productCount, error: productErr }, { count: memberCount, error: memberErr }] = await Promise.all([
-    supabase.from('products').select('product_id', { count: 'exact', head: true }).eq('group_id', group_id),
-    supabase.from('product_group_members').select('id', { count: 'exact', head: true }).eq('group_id', group_id),
+const deleteOrphanedGroups = async (groupIds) => {
+  const uniqueGroupIds = [...new Set(groupIds)].filter(Boolean);
+  if (uniqueGroupIds.length === 0) return;
+
+  const [linkedProducts, groupMembers] = await Promise.all([
+    fetchAllRowsInChunks(uniqueGroupIds, (chunk) =>
+      supabase.from('products').select('group_id').in('group_id', chunk)
+    ),
+    fetchAllRowsInChunks(uniqueGroupIds, (chunk) =>
+      supabase.from('product_group_members').select('group_id').in('group_id', chunk)
+    ),
   ]);
-  if (productErr) throw productErr;
-  if (memberErr) throw memberErr;
-  if ((productCount || 0) === 0 && (memberCount || 0) === 0) {
-    await supabase.from('product_groups').delete().eq('group_id', group_id);
+
+  const activeGroupIds = new Set([
+    ...linkedProducts.map(p => p.group_id),
+    ...groupMembers.map(m => m.group_id),
+  ]);
+  const orphanedIds = uniqueGroupIds.filter(gid => !activeGroupIds.has(gid));
+  if (orphanedIds.length > 0) {
+    await mutateInChunks(orphanedIds, (chunk) =>
+      supabase.from('product_groups').delete().in('group_id', chunk)
+    );
+  }
+};
+
+const cascadeDeleteProducts = async (productIds, groupIds = []) => {
+  // 1. Clean up stock transactions for these products (opening stock, voided entries, etc.)
+  await mutateInChunks(productIds, (chunk) =>
+    supabase.from('transactions').delete().in('product_id', chunk)
+  );
+
+  // 2. Clean up manual Product Grouping & Godown Product memberships
+  await mutateInChunks(productIds, (chunk) =>
+    supabase.from('product_group_members').delete().in('product_id', chunk)
+  );
+
+  await mutateInChunks(productIds, (chunk) =>
+    supabase.from('godown_products').delete().in('product_id', chunk).eq('is_deleted', false)
+  );
+
+  // 3. Delete product records themselves
+  await mutateInChunks(productIds, (chunk) =>
+    supabase.from('products').delete().in('product_id', chunk)
+  );
+
+  // 4. Clean up orphaned product groups if no more products remain in them
+  if (groupIds.length > 0) {
+    try {
+      await deleteOrphanedGroups(groupIds);
+    } catch (err) {
+      console.error('Failed to clean up orphaned product group:', err.message);
+    }
   }
 };
 
@@ -573,42 +625,58 @@ export const deleteProduct = async (product_id) => {
     throw new Error(`This product can't be deleted because it is already used in ${usedIn.map(u => u.label).join(', ')}.`);
   }
 
-  // 1. Clean up stock transactions for this product (opening stock, voided entries, etc.)
-  const { error: txnErr } = await supabase
-    .from('transactions')
-    .delete()
-    .eq('product_id', product_id);
-  if (txnErr) throw txnErr;
+  await cascadeDeleteProducts([product_id], [product?.group_id]);
+};
 
-  // 2. Clean up manual Product Grouping & Godown Product memberships
-  const { error: memberErr } = await supabase
-    .from('product_group_members')
-    .delete()
-    .eq('product_id', product_id);
-  if (memberErr) throw memberErr;
+export const deleteProductsBulk = async (productIds) => {
+  const ids = [...new Set(productIds)].filter(Boolean);
+  if (ids.length === 0) return { deletedCount: 0, blockedProducts: [] };
 
-  const { error: gpErr } = await supabase
-    .from('godown_products')
-    .delete()
-    .eq('product_id', product_id)
-    .eq('is_deleted', false);
-  if (gpErr) throw gpErr;
+  const [productRows, indentRows, orderRows] = await Promise.all([
+    fetchAllRowsInChunks(ids, (chunk) =>
+      supabase.from('products').select('product_id, name, group_id').in('product_id', chunk)
+    ),
+    fetchAllRowsInChunks(ids, (chunk) =>
+      supabase.from('purchase_indent_items').select('product_id').in('product_id', chunk)
+    ),
+    fetchAllRowsInChunks(ids, (chunk) =>
+      supabase.from('sales_order_items').select('product_id').in('product_id', chunk)
+    ),
+  ]);
 
-  // 3. Delete product record itself
-  const { error } = await supabase
-    .from('products')
-    .delete()
-    .eq('product_id', product_id);
-  if (error) throw error;
+  const indentUsedSet = new Set(indentRows.map(r => r.product_id));
+  const orderUsedSet = new Set(orderRows.map(r => r.product_id));
+  const productById = new Map(productRows.map(p => [p.product_id, p]));
 
-  // 6. Clean up orphaned product group if no more products remain in it
-  if (product?.group_id) {
-    try {
-      await deleteGroupIfOrphaned(product.group_id);
-    } catch (err) {
-      console.error('Failed to clean up orphaned product group:', err.message);
+  const blockedProducts = [];
+  const deletableIds = [];
+
+  for (const id of ids) {
+    const usedIn = [];
+    if (indentUsedSet.has(id)) usedIn.push('purchase indents');
+    if (orderUsedSet.has(id)) usedIn.push('sales orders');
+    if (usedIn.length > 0) {
+      blockedProducts.push({
+        product_id: id,
+        name: productById.get(id)?.name || id,
+        usedIn,
+      });
+    } else {
+      deletableIds.push(id);
     }
   }
+
+  if (deletableIds.length === 0) {
+    if (blockedProducts.length === 1) {
+      throw new Error(`"${blockedProducts[0].name}" can't be deleted because it is already used in ${blockedProducts[0].usedIn.join(', ')}.`);
+    }
+    throw new Error(`None of the ${blockedProducts.length} selected products can be deleted because they are already used in purchase indents or sales orders.`);
+  }
+
+  const groupIds = deletableIds.map(id => productById.get(id)?.group_id).filter(Boolean);
+  await cascadeDeleteProducts(deletableIds, groupIds);
+
+  return { deletedCount: deletableIds.length, blockedProducts };
 };
 
 export const deleteGodown = async (godown_id) => {

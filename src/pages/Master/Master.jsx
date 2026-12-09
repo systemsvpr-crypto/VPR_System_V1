@@ -1,10 +1,10 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Search, Package, Warehouse, Users, Building2, Truck, FolderTree, Plus, FileSpreadsheet, Award, PackagePlus, X, Download, Receipt } from 'lucide-react';
+import { Search, Package, Warehouse, Users, Building2, Truck, FolderTree, Plus, FileSpreadsheet, Award, PackagePlus, X, Download, Receipt, Trash2 } from 'lucide-react';
 import { format } from 'date-fns';
 import toast from 'react-hot-toast';
 import useAuthStore from '../../store/authStore';
-import { getAllGodowns, getAllProducts, getProductsPage, getGodownsPage, toggleGodownStatus, deleteGodown } from '../../services/masterService';
+import { getAllGodowns, getAllProducts, getProductsPage, getGodownsPage, toggleGodownStatus, deleteGodown, deleteProduct, deleteProductsBulk } from '../../services/masterService';
 import { getCustomersPage, bulkImportCustomers } from '../../services/customerService';
 import { getVendorsPage, bulkImportVendors } from '../../services/vendorService';
 import { getTransportersPage, bulkImportTransporters, getFreightRatesPage, deleteFreightRate } from '../../services/transporterService';
@@ -146,6 +146,9 @@ const Master = () => {
   const [customerRankFilter, setCustomerRankFilter] = useState('all');
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(50);
+  const [selectedProductIds, setSelectedProductIds] = useState(new Set());
+  const [deletingProductId, setDeletingProductId] = useState(null);
+  const [deletingSelectedProducts, setDeletingSelectedProducts] = useState(false);
   const fetchSeqRef = useRef(0);
   const filterGodownsRef = useRef([]);
   const filterGroupsRef = useRef([]);
@@ -368,13 +371,32 @@ const Master = () => {
 
   useEffect(() => { loadData(); }, [loadData]);
 
-  // Refreshes active tab AND clears cached filter dropdowns if master entities mutated
-  const refreshAfterMutation = () => {
+  useEffect(() => {
+    setSelectedProductIds(new Set());
+  }, [activeTab, debouncedSearch, godownFilter, transporterFilter, groupingFilter, currentPage, itemsPerPage]);
+
+  const clearMutationCaches = () => {
     filterGodownsRef.current = [];
     filterGroupsRef.current = [];
     filterRanksRef.current = [];
     setImportAllProducts([]);
+  };
+
+  // Refreshes active tab AND clears cached filter dropdowns if master entities mutated
+  const refreshAfterMutation = () => {
+    clearMutationCaches();
+    setSelectedProductIds(new Set());
     loadData();
+  };
+
+  const refreshAfterProductDelete = (deletedCount) => {
+    setSelectedProductIds(new Set());
+    if (deletedCount >= products.length && currentPage > 1) {
+      clearMutationCaches();
+      setCurrentPage(p => Math.max(1, p - 1));
+    } else {
+      refreshAfterMutation();
+    }
   };
 
   // Exports every product matching current search + filters (all pages) as CSV.
@@ -451,6 +473,85 @@ const Master = () => {
   const handleCloseProductModal = () => {
     setProductModalOpen(false);
     setEditingProduct(null);
+  };
+
+  const handleDeleteProduct = async (product) => {
+    if (!canEditOrDelete(user)) {
+      toast.error('Permission denied. Only Admins can delete products.');
+      return;
+    }
+    const ok = await confirm({
+      title: 'Delete Product',
+      message: `Delete product "${product.name}"? This will also remove its stock transactions and godown/group links. This action cannot be undone.`,
+      variant: 'danger',
+      confirmText: 'Delete',
+      cancelText: 'Cancel',
+    });
+    if (!ok) return;
+    setDeletingProductId(product.product_id);
+    try {
+      await deleteProduct(product.product_id);
+      toast.success('Product deleted successfully');
+      refreshAfterProductDelete(1);
+    } catch (err) {
+      toast.error(err.message || 'Failed to delete product');
+    }
+    setDeletingProductId(null);
+  };
+
+  const handleToggleSelectProduct = (productId) => {
+    setSelectedProductIds(prev => {
+      const next = new Set(prev);
+      if (next.has(productId)) next.delete(productId);
+      else next.add(productId);
+      return next;
+    });
+  };
+
+  const handleToggleSelectAllProducts = () => {
+    setSelectedProductIds(prev => {
+      const allSelected = products.length > 0 && products.every(p => prev.has(p.product_id));
+      if (allSelected) return new Set();
+      return new Set(products.map(p => p.product_id));
+    });
+  };
+
+  const handleDeleteSelectedProducts = async () => {
+    if (!canEditOrDelete(user)) {
+      toast.error('Permission denied. Only Admins can delete products.');
+      return;
+    }
+    if (selectedProductIds.size === 0) {
+      toast.error('No products selected.');
+      return;
+    }
+    const count = selectedProductIds.size;
+    const ok = await confirm({
+      title: 'Delete Selected Products',
+      message: `Permanently delete ${count} selected product${count !== 1 ? 's' : ''}? This will also remove their stock transactions and godown/group links. Products used in purchase indents or sales orders will be skipped.\n\nThis action cannot be undone.`,
+      variant: 'danger',
+      confirmText: `Delete (${count})`,
+      cancelText: 'Cancel',
+    });
+    if (!ok) return;
+    setDeletingSelectedProducts(true);
+    try {
+      const { deletedCount, blockedProducts } = await deleteProductsBulk([...selectedProductIds]);
+      if (blockedProducts.length === 0) {
+        toast.success(`Deleted ${deletedCount} product${deletedCount !== 1 ? 's' : ''}`);
+      } else {
+        const skippedNames = blockedProducts.slice(0, 3).map(b => b.name).join(', ');
+        const more = blockedProducts.length > 3 ? ` and ${blockedProducts.length - 3} more` : '';
+        toast.success(
+          `Deleted ${deletedCount} product${deletedCount !== 1 ? 's' : ''}. Skipped ${blockedProducts.length} in use (${skippedNames}${more}).`,
+          { duration: 6000 }
+        );
+      }
+      refreshAfterProductDelete(deletedCount);
+    } catch (err) {
+      toast.error(err.message || 'Failed to delete selected products');
+    }
+    setDeletingSelectedProducts(false);
   };
 
   const handleEditGodown = (godown) => {
@@ -780,12 +881,52 @@ const Master = () => {
               </div>
             </div>
 
+            {activeTab === 'products' && !loading && canEditOrDelete(user) && selectedProductIds.size > 0 && (
+              <div className="px-3 sm:px-5 py-2.5 bg-red-50/70 border-b border-red-100 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-700">
+                  <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-red-600 text-white font-semibold">
+                    {selectedProductIds.size}
+                  </span>
+                  <span>product{selectedProductIds.size === 1 ? '' : 's'} selected</span>
+                  {selectedProductIds.size < products.length && (
+                    <button
+                      type="button"
+                      onClick={handleToggleSelectAllProducts}
+                      className="text-primary hover:underline ml-1 cursor-pointer"
+                    >
+                      Select all {products.length} on page
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedProductIds(new Set())}
+                    className="text-slate-500 hover:text-slate-800 underline ml-1 cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                </div>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  disabled={deletingSelectedProducts}
+                  onClick={handleDeleteSelectedProducts}
+                  className="h-8 text-xs gap-1.5"
+                >
+                  <Trash2 size={14} />
+                  <span>{deletingSelectedProducts ? 'Deleting...' : `Delete Selected (${selectedProductIds.size})`}</span>
+                </Button>
+              </div>
+            )}
+
             <div className="flex flex-col flex-1">
               {activeTab === 'products' && (
                 <div className="flex flex-col flex-1">
-                  <ProductTable products={products} totalItems={totalItems} loading={loading} onEdit={handleEditProduct} searchTerm={searchTerm} stockMap={stockMap} groupNameMap={groupNameMap}
+                  <ProductTable products={products} totalItems={totalItems} loading={loading} onEdit={handleEditProduct} onDelete={handleDeleteProduct} deletingId={deletingProductId}
+                    searchTerm={searchTerm} stockMap={stockMap} groupNameMap={groupNameMap}
                     currentPage={currentPage} totalPages={totalPages} itemsPerPage={itemsPerPage}
-                    onPageChange={setCurrentPage} onItemsPerPageChange={handleItemsPerPageChange} />
+                    onPageChange={setCurrentPage} onItemsPerPageChange={handleItemsPerPageChange}
+                    selectedIds={selectedProductIds} onToggleSelect={handleToggleSelectProduct} onToggleSelectAll={handleToggleSelectAllProducts} />
                 </div>
               )}
               {activeTab === 'godowns' && (

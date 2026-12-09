@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { Factory, ArrowLeftRight, Truck, Package, Warehouse, Download, PackagePlus, Search, X } from 'lucide-react';
+import { Factory, ArrowLeftRight, Truck, Package, Warehouse, Download, PackagePlus, Search, X, CalendarClock } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import toast from 'react-hot-toast';
 import useAuthStore from '../../store/authStore';
@@ -7,6 +7,7 @@ import { getAllProducts, getAllGodowns, getAllProductStock } from '../../service
 import { getTransactionsPage, getTransactionByPairId, deleteTransactionRow, getLedgerForBalances } from '../../services/stockService';
 import { resolvePageSize } from '@/lib/pagination';
 import { Input } from '@/components/ui/input';
+import { Button } from '@/components/ui/button';
 import { formatQty } from '@/lib/qty';
 
 const GODOWN_COLORS = [
@@ -25,6 +26,7 @@ import FactoryInModal from './components/FactoryInModal';
 import TransferModal from './components/TransferModal';
 import DispatchModal from './components/DispatchModal';
 import BulkDispatchModal from './components/BulkDispatchModal';
+import BulkDateShiftModal from './components/BulkDateShiftModal';
 import DeleteConfirmModal from './components/DeleteConfirmModal';
 import { TransactionFilters, TransactionTable } from './components/TransactionTable';
 import { canEditOrDelete } from '@/lib/permissions';
@@ -56,6 +58,8 @@ const StockManagement = () => {
   const [balances, setBalances] = useState({});
   const [deletingTransaction, setDeletingTransaction] = useState(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
+  const [selectedTxnsMap, setSelectedTxnsMap] = useState({});
+  const [bulkShiftModalOpen, setBulkShiftModalOpen] = useState(false);
   const [filters, setFilters] = useState({ product_id: '', godown_id: '', txn_type: '', from_date: '', to_date: '' });
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
@@ -222,6 +226,12 @@ const StockManagement = () => {
     try {
       await deleteTransactionRow(deletingTransaction.txn_id);
       toast.success('Transaction deleted successfully');
+      setSelectedTxnsMap((prev) => {
+        if (!prev[deletingTransaction.txn_id]) return prev;
+        const next = { ...prev };
+        delete next[deletingTransaction.txn_id];
+        return next;
+      });
       setDeletingTransaction(null);
       fetchTransactions();
       refreshProductStock();
@@ -234,7 +244,50 @@ const StockManagement = () => {
     setEditingTransaction(null);
   };
 
-  const handleSuccess = () => { setActiveModal(null); setEditingTransaction(null); fetchTransactions(); refreshProductStock(); };
+  const handleSuccess = () => {
+    setActiveModal(null);
+    setEditingTransaction(null);
+    setSelectedTxnsMap({});
+    fetchTransactions();
+    refreshProductStock();
+  };
+
+  const userCanEdit = canEditOrDelete(user);
+  const selectedTransactions = useMemo(() => Object.values(selectedTxnsMap), [selectedTxnsMap]);
+  const selectedIds = useMemo(() => new Set(Object.keys(selectedTxnsMap)), [selectedTxnsMap]);
+
+  const handleToggleSelect = useCallback((txn) => {
+    setSelectedTxnsMap((prev) => {
+      const next = { ...prev };
+      if (next[txn.txn_id]) {
+        delete next[txn.txn_id];
+      } else {
+        next[txn.txn_id] = txn;
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToggleSelectAll = useCallback((rows, checked) => {
+    setSelectedTxnsMap((prev) => {
+      const next = { ...prev };
+      for (const r of rows) {
+        if (checked) {
+          next[r.txn_id] = r;
+        } else {
+          delete next[r.txn_id];
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const handleBulkShiftSuccess = () => {
+    setSelectedTxnsMap({});
+    setBulkShiftModalOpen(false);
+    fetchTransactions();
+    refreshProductStock();
+  };
 
   // Exports every transaction matching current filters and search (not just the
   // current page) — same columns and Type/Lift-Dispatch/Qty-sign conventions
@@ -339,6 +392,32 @@ const StockManagement = () => {
             </button>
           </div>
         </div>
+        {userCanEdit && selectedTransactions.length > 0 && (
+          <div className="px-5 py-2.5 bg-blue-50/80 border-b border-blue-100 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-xs font-medium text-slate-700">
+              <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-primary text-white font-semibold">
+                {selectedTransactions.length}
+              </span>
+              <span>transaction{selectedTransactions.length === 1 ? '' : 's'} selected</span>
+              <button
+                type="button"
+                onClick={() => setSelectedTxnsMap({})}
+                className="text-slate-500 hover:text-slate-800 underline ml-1 cursor-pointer"
+              >
+                Clear
+              </button>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setBulkShiftModalOpen(true)}
+              className="h-8 text-xs gap-1.5"
+            >
+              <CalendarClock size={14} />
+              Shift Date
+            </Button>
+          </div>
+        )}
         <TransactionTable 
           transactions={transactions}
           balances={balances}
@@ -348,6 +427,9 @@ const StockManagement = () => {
           loading={txnLoading} 
           onEdit={handleEdit}
           onDelete={handleDeleteClick}
+          selectedIds={selectedIds}
+          onToggleSelect={handleToggleSelect}
+          onToggleSelectAll={handleToggleSelectAll}
           currentPage={currentPage}
           totalPages={totalTransactionPages}
           pageSize={pageSize}
@@ -374,6 +456,13 @@ const StockManagement = () => {
       <BulkDispatchModal isOpen={activeModal === 'bulk-dispatch'} onClose={handleCloseModal}
         user={user} onSuccess={handleSuccess} products={products} godowns={godowns} 
         productStockMap={productStockMap} onImportProducts={(product) => setProducts(prev => [...prev, product])} />
+      <BulkDateShiftModal
+        isOpen={bulkShiftModalOpen}
+        onClose={() => setBulkShiftModalOpen(false)}
+        selectedTransactions={selectedTransactions}
+        user={user}
+        onSuccess={handleBulkShiftSuccess}
+      />
 
       <DeleteConfirmModal isOpen={!!deletingTransaction} onClose={() => setDeletingTransaction(null)}
         transaction={deletingTransaction} onConfirm={handleDeleteConfirm} loading={deleteLoading}

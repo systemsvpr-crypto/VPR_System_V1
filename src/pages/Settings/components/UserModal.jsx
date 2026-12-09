@@ -15,6 +15,14 @@ import { DatePicker } from '@/components/ui/date-picker';
 import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, ModalTitle, ModalDescription } from '@/components/ui/modal';
 import { USER_ROLES, GENDERS, PAGES, DEFAULT_USER_PAGES, PAGE_TABS } from '../../../constants';
 import { canEditOrDelete } from '../../../lib/permissions';
+import {
+  getFullPageAccess,
+  getEmptyPageAccess,
+  normalizeUserAccess,
+  togglePageInAccess,
+  toggleTabInAccess,
+  setAllTabsForPage,
+} from '../../../lib/pageAccess';
 
 const DEFAULT_FORM_DATA = {
   user_id: '', full_name: '', email: '', password: '', role: USER_ROLES[USER_ROLES.length - 1],
@@ -31,20 +39,14 @@ const UserModal = ({ isOpen, onClose, editingUser, users, onSuccess }) => {
 
   useEffect(() => {
     if (isOpen && editingUser) {
-      const initialTabAccess = { ...(editingUser.tab_access || {}) };
-      const currentPages = editingUser.page_access || DEFAULT_USER_PAGES;
-      Object.entries(PAGE_TABS).forEach(([pageId, tabs]) => {
-        if (currentPages.includes(pageId) && initialTabAccess[pageId] === undefined) {
-          initialTabAccess[pageId] = tabs.map(t => t.id);
-        }
-      });
+      const normalizedAccess = normalizeUserAccess(editingUser);
 
       setFormData({
         ...DEFAULT_FORM_DATA, ...editingUser,
         password: editingUser.password || '',
         role: editingUser.role || USER_ROLES[USER_ROLES.length - 1],
-        page_access: editingUser.page_access || DEFAULT_USER_PAGES,
-        tab_access: initialTabAccess,
+        page_access: normalizedAccess.page_access,
+        tab_access: normalizedAccess.tab_access,
         profile_picture: editingUser.profile_picture || '',
         designation: editingUser.designation || '',
         phone_number: editingUser.phone_number || '',
@@ -110,46 +112,19 @@ const UserModal = ({ isOpen, onClose, editingUser, users, onSuccess }) => {
   };
 
   const handlePageAccessToggle = (pageId) => {
-    setFormData(prev => {
-      const currentAccess = prev.page_access || [];
-      if (currentAccess.includes(pageId)) {
-        const { [pageId]: _, ...rest } = prev.tab_access || {};
-        return { ...prev, page_access: currentAccess.filter(id => id !== pageId), tab_access: rest };
-      }
-      const pageTabs = PAGE_TABS[pageId];
-      const tabAccessUpdate = pageTabs ? { [pageId]: pageTabs.map(t => t.id) } : {};
-      return {
-        ...prev,
-        page_access: [...currentAccess, pageId],
-        tab_access: { ...prev.tab_access, ...tabAccessUpdate },
-      };
-    });
+    setFormData(prev => ({ ...prev, ...togglePageInAccess(prev, pageId) }));
   };
 
   const handleTabAccessToggle = (pageId, tabId) => {
-    setFormData(prev => {
-      const currentTabs = prev.tab_access?.[pageId] || [];
-      const pageTabs = PAGE_TABS[pageId]?.map(t => t.id) || [];
-      if (currentTabs.includes(tabId)) {
-        const updated = currentTabs.filter(id => id !== tabId);
-        return { ...prev, tab_access: { ...prev.tab_access, [pageId]: updated } };
-      }
-      return { ...prev, tab_access: { ...prev.tab_access, [pageId]: [...currentTabs, tabId] } };
-    });
+    setFormData(prev => ({ ...prev, ...toggleTabInAccess(prev, pageId, tabId) }));
   };
 
   const handleSelectAllTabs = (pageId) => {
-    setFormData(prev => {
-      const pageTabs = PAGE_TABS[pageId]?.map(t => t.id) || [];
-      return { ...prev, tab_access: { ...prev.tab_access, [pageId]: [...pageTabs] } };
-    });
+    setFormData(prev => ({ ...prev, ...setAllTabsForPage(prev, pageId, true) }));
   };
 
   const handleDeselectAllTabs = (pageId) => {
-    setFormData(prev => {
-      const { [pageId]: _, ...rest } = prev.tab_access || {};
-      return { ...prev, tab_access: rest };
-    });
+    setFormData(prev => ({ ...prev, ...setAllTabsForPage(prev, pageId, false) }));
   };
 
   const validateForm = (data) => {
@@ -292,13 +267,11 @@ const UserModal = ({ isOpen, onClose, editingUser, users, onSuccess }) => {
                 <label className="text-sm font-semibold text-slate-900 uppercase tracking-wider">Page Access</label>
                 <div className="flex items-center gap-2 text-xs">
                   <button type="button" onClick={() => setFormData(prev => ({
-                    page_access: PAGES.map(p => p.id),
-                    tab_access: Object.fromEntries(
-                      Object.entries(PAGE_TABS).map(([pageId, tabs]) => [pageId, tabs.map(t => t.id)])
-                    ),
+                    ...prev,
+                    ...getFullPageAccess(),
                   }))} className="text-primary hover:underline font-medium">Select All</button>
                   <span className="text-slate-300">|</span>
-                  <button type="button" onClick={() => setFormData(prev => ({ ...prev, page_access: [], tab_access: {} }))}
+                  <button type="button" onClick={() => setFormData(prev => ({ ...prev, ...getEmptyPageAccess() }))}
                     className="text-slate-400 hover:text-slate-600 hover:underline">None</button>
                 </div>
               </div>

@@ -93,6 +93,8 @@ const DispatchCompletedTable = ({ searchTerm, onSearchChange, completeFilter, on
   const [godownFilter, setGodownFilter] = useState('');
   const [customerFilter, setCustomerFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
 
   useEffect(() => {
     loadStock();
@@ -104,11 +106,14 @@ const DispatchCompletedTable = ({ searchTerm, onSearchChange, completeFilter, on
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, completeFilter, orderFilter, godownFilter, customerFilter, productFilter]);
+  }, [searchTerm, completeFilter, orderFilter, godownFilter, customerFilter, productFilter, fromDate, toDate]);
 
   // The Dispatch Done tab is history only — nothing there can be ticked,
   // completed or deleted (a partial plan is dispatched from Pending).
   const isHistoryView = completeFilter === 'dispatch-done';
+  const hasActiveFilters = Boolean(
+    orderFilter || productFilter || customerFilter || godownFilter || searchTerm || (isHistoryView && (fromDate || toDate))
+  );
   const isLocked = (plan) =>
     isHistoryView || plan.dispatch_status === 'Dispatch Done' || plan.dispatch_status === 'Cancelled';
 
@@ -219,6 +224,15 @@ const DispatchCompletedTable = ({ searchTerm, onSearchChange, completeFilter, on
     if (productFilter) {
       result = result.filter(plan => plan.sales_order_items?.products?.name === productFilter);
     }
+    if (completeFilter === 'dispatch-done' && (fromDate || toDate)) {
+      result = result.filter(plan => {
+        const d = plan.dispatch_date ? String(plan.dispatch_date).slice(0, 10) : '';
+        if (!d) return false;
+        if (fromDate && d < fromDate) return false;
+        if (toDate && d > toDate) return false;
+        return true;
+      });
+    }
 
     // Latest order first (order date, then order number), newest plan first
     // within the same order.
@@ -231,7 +245,7 @@ const DispatchCompletedTable = ({ searchTerm, onSearchChange, completeFilter, on
       if (noDiff !== 0) return noDiff;
       return new Date(b.created_at || 0) - new Date(a.created_at || 0);
     });
-  }, [plans, searchTerm, completeFilter, orderFilter, godownFilter, customerFilter, productFilter, godowns]);
+  }, [plans, searchTerm, completeFilter, orderFilter, godownFilter, customerFilter, productFilter, fromDate, toDate, godowns]);
 
   const pageSizeOptions = getPageSizeOptions(filteredPlans.length, PAGE_SIZE_OPTIONS);
   const effectivePageSize = resolvePageSize(pageSize, filteredPlans.length, PAGE_SIZE_OPTIONS);
@@ -490,7 +504,7 @@ const DispatchCompletedTable = ({ searchTerm, onSearchChange, completeFilter, on
           </div>
           <h3 className="text-base font-semibold text-slate-600 mb-1">No Dispatch Plans</h3>
           <p className="text-sm text-slate-400">
-            {searchTerm ? 'No items match your search.' : 'No dispatch plans found.'}
+            {hasActiveFilters ? 'No items match your filters.' : 'No dispatch plans found.'}
           </p>
         </div>
       );
@@ -813,7 +827,27 @@ const DispatchCompletedTable = ({ searchTerm, onSearchChange, completeFilter, on
           className="h-9 min-w-[120px] max-w-[150px] text-xs shrink-0"
         />
 
-        {(orderFilter || productFilter || customerFilter || godownFilter || searchTerm) && (
+        {isHistoryView && (
+          <div className="flex items-center gap-1.5 shrink-0">
+            <DatePicker
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              placeholder="From date"
+              showActions
+              className="h-9 w-36 text-xs bg-white shadow-sm border-slate-200"
+            />
+            <span className="text-xs text-slate-400">to</span>
+            <DatePicker
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+              placeholder="To date"
+              showActions
+              className="h-9 w-36 text-xs bg-white shadow-sm border-slate-200"
+            />
+          </div>
+        )}
+
+        {hasActiveFilters && (
           <Button
             variant="outline"
             size="sm"
@@ -822,6 +856,8 @@ const DispatchCompletedTable = ({ searchTerm, onSearchChange, completeFilter, on
               setProductFilter('');
               setCustomerFilter('');
               setGodownFilter('');
+              setFromDate('');
+              setToDate('');
               onSearchChange?.('');
             }}
             className="h-9 px-2.5 text-xs border-slate-200 hover:bg-slate-50 text-slate-600 shadow-sm shrink-0 gap-1"
@@ -1121,7 +1157,7 @@ const DispatchCompletedTable = ({ searchTerm, onSearchChange, completeFilter, on
                     </div>
                     <h3 className="text-base font-semibold text-slate-600 mb-1">No Dispatch Plans</h3>
                     <p className="text-sm text-slate-400">
-                      {searchTerm ? 'No items match your search.' : 'No dispatch plans found.'}
+                      {hasActiveFilters ? 'No items match your filters.' : 'No dispatch plans found.'}
                     </p>
                   </td>
                 </tr>
