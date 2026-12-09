@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { FieldError, errorInputClass } from '@/components/ui/field-error';
 import { createFreightRate, updateFreightRate, getAllTransporters } from '@/services/transporterService';
 
 const FreightRateModal = ({ isOpen, onClose, onSuccess, transporters: propTransporters = [], editingRate }) => {
@@ -11,6 +12,7 @@ const FreightRateModal = ({ isOpen, onClose, onSuccess, transporters: propTransp
     transporter_id: '', city: '', rate_with_gst: '', rate_without_gst: ''
   });
   const [saving, setSaving] = useState(false);
+  const [errors, setErrors] = useState({});
 
   useEffect(() => {
     if (propTransporters && propTransporters.length > 0) {
@@ -22,6 +24,7 @@ const FreightRateModal = ({ isOpen, onClose, onSuccess, transporters: propTransp
 
   useEffect(() => {
     if (!isOpen) return;
+    setErrors({});
     if (editingRate) {
       setForm({
         transporter_id: editingRate.transporter_id || '',
@@ -37,9 +40,16 @@ const FreightRateModal = ({ isOpen, onClose, onSuccess, transporters: propTransp
   if (!isOpen) return null;
 
   const handleSave = async () => {
-    if (!form.transporter_id) return toast.error('Select a transporter');
-    if (!form.city.trim()) return toast.error('City / Location is required');
-    if (form.rate_with_gst === '' || form.rate_without_gst === '') return toast.error('Both freight rates are required');
+    const nextErrors = {};
+    if (!form.transporter_id) nextErrors.transporter_id = 'Please select a transporter.';
+    if (!form.city.trim()) nextErrors.city = 'City / Location is required.';
+    if (form.rate_with_gst === '') nextErrors.rate_with_gst = 'Rate with GST is required.';
+    if (form.rate_without_gst === '') nextErrors.rate_without_gst = 'Rate without GST is required.';
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
+      return;
+    }
+    setErrors({});
     setSaving(true);
     try {
       if (editingRate) {
@@ -84,9 +94,9 @@ const FreightRateModal = ({ isOpen, onClose, onSuccess, transporters: propTransp
           <div>
             <label className="text-xs font-medium text-slate-600 mb-1 block">Transport Name *</label>
             <select
-              className="w-full border border-slate-200 rounded-md h-9 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
+              className={`w-full border border-slate-200 rounded-md h-9 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 ${errorInputClass(errors.transporter_id)}`}
               value={form.transporter_id}
-              onChange={e => setForm(f => ({ ...f, transporter_id: e.target.value }))}
+              onChange={e => { setForm(f => ({ ...f, transporter_id: e.target.value })); setErrors(p => ({ ...p, transporter_id: undefined })); }}
               disabled={!!editingRate}
             >
               <option value="">Select transporter...</option>
@@ -94,6 +104,7 @@ const FreightRateModal = ({ isOpen, onClose, onSuccess, transporters: propTransp
                 <option key={t.transporter_id} value={t.transporter_id}>{t.name}</option>
               ))}
             </select>
+            <FieldError message={errors.transporter_id} />
             {!!editingRate && (
               <p className="text-xs text-slate-400 mt-1">Transport cannot be changed after creation</p>
             )}
@@ -104,9 +115,11 @@ const FreightRateModal = ({ isOpen, onClose, onSuccess, transporters: propTransp
             <label className="text-xs font-medium text-slate-600 mb-1 block">City / Location *</label>
             <Input
               value={form.city}
-              onChange={e => setForm(f => ({ ...f, city: e.target.value }))}
+              onChange={e => { setForm(f => ({ ...f, city: e.target.value })); setErrors(p => ({ ...p, city: undefined })); }}
               placeholder="e.g. Delhi"
+              className={errorInputClass(errors.city)}
             />
+            <FieldError message={errors.city} />
           </div>
 
           {/* Rates */}
@@ -118,9 +131,11 @@ const FreightRateModal = ({ isOpen, onClose, onSuccess, transporters: propTransp
                 step="0.01"
                 min="0"
                 value={form.rate_with_gst}
-                onChange={e => setForm(f => ({ ...f, rate_with_gst: e.target.value }))}
+                onChange={e => { setForm(f => ({ ...f, rate_with_gst: e.target.value })); setErrors(p => ({ ...p, rate_with_gst: undefined })); }}
                 placeholder="0.00"
+                className={errorInputClass(errors.rate_with_gst)}
               />
+              <FieldError message={errors.rate_with_gst} />
             </div>
             <div>
               <label className="text-xs font-medium text-slate-600 mb-1 block">Rate Without GST (₹/KG) *</label>
@@ -129,9 +144,11 @@ const FreightRateModal = ({ isOpen, onClose, onSuccess, transporters: propTransp
                 step="0.01"
                 min="0"
                 value={form.rate_without_gst}
-                onChange={e => setForm(f => ({ ...f, rate_without_gst: e.target.value }))}
+                onChange={e => { setForm(f => ({ ...f, rate_without_gst: e.target.value })); setErrors(p => ({ ...p, rate_without_gst: undefined })); }}
                 placeholder="0.00"
+                className={errorInputClass(errors.rate_without_gst)}
               />
+              <FieldError message={errors.rate_without_gst} />
             </div>
           </div>
         </div>

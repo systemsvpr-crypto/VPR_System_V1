@@ -3,7 +3,7 @@ import { User, Mail, Shield, Phone, Camera, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import useAuthStore from '../../../store/authStore';
 import {
-  createUser, updateUser, checkUsernameExists, checkUserIdExists,
+  createUser, updateUser, fetchDepartments, fetchDesignations, checkUsernameExists, checkUserIdExists,
 } from '../../../services/settingsService';
 import { uploadProfilePicture } from '../../../services/storageService';
 import {
@@ -26,7 +26,7 @@ import {
 
 const DEFAULT_FORM_DATA = {
   user_id: '', full_name: '', email: '', password: '', role: USER_ROLES[USER_ROLES.length - 1],
-  designation: '', page_access: DEFAULT_USER_PAGES, tab_access: {},
+  designation: '', department: '', page_access: DEFAULT_USER_PAGES, tab_access: {},
   phone_number: '', date_of_birth: '',
   gender: '', current_address: '', username: '', is_active: true, profile_picture: ''
 };
@@ -36,6 +36,15 @@ const UserModal = ({ isOpen, onClose, editingUser, users, onSuccess }) => {
   const [formData, setFormData] = useState(DEFAULT_FORM_DATA);
   const [errors, setErrors] = useState({});
   const [uploading, setUploading] = useState(false);
+  const [departments, setDepartments] = useState([]);
+  const [designations, setDesignations] = useState([]);
+
+  useEffect(() => {
+    if (isOpen) {
+      fetchDepartments().then(setDepartments).catch(() => setDepartments([]));
+      fetchDesignations().then(setDesignations).catch(() => setDesignations([]));
+    }
+  }, [isOpen]);
 
   useEffect(() => {
     if (isOpen && editingUser) {
@@ -49,6 +58,7 @@ const UserModal = ({ isOpen, onClose, editingUser, users, onSuccess }) => {
         tab_access: normalizedAccess.tab_access,
         profile_picture: editingUser.profile_picture || '',
         designation: editingUser.designation || '',
+        department: editingUser.department || '',
         phone_number: editingUser.phone_number || '',
         date_of_birth: editingUser.date_of_birth || '',
         gender: editingUser.gender || '',
@@ -160,7 +170,7 @@ const UserModal = ({ isOpen, onClose, editingUser, users, onSuccess }) => {
     const formErrors = validateForm(cleanedData);
     if (Object.keys(formErrors).length > 0) {
       setErrors(formErrors); scrollToField(Object.keys(formErrors)[0]);
-      toast.error('Please Fill the required fields'); return;
+      return;
     }
     try {
       const checks = [checkUsernameExists(cleanedData.username)];
@@ -173,7 +183,7 @@ const UserModal = ({ isOpen, onClose, editingUser, users, onSuccess }) => {
       if (existingNameUser && (!editingUser || existingNameUser.user_id !== editingUser.user_id)) conflictErrors.username = 'This Username is already taken';
       if (Object.keys(conflictErrors).length > 0) {
         setErrors(prev => ({ ...prev, ...conflictErrors })); scrollToField(Object.keys(conflictErrors)[0]);
-        toast.error('Duplicate entry found'); return;
+        return;
       }
       const userData = { ...cleanedData };
       if (!userData.date_of_birth) userData.date_of_birth = null;
@@ -197,7 +207,7 @@ const UserModal = ({ isOpen, onClose, editingUser, users, onSuccess }) => {
     } catch (error) {
       if (error.message?.includes('invalid input syntax for type date')) {
         setErrors(prev => ({ ...prev, date_of_birth: 'Invalid date format' }));
-        toast.error('Please check the date fields');
+        scrollToField('date_of_birth');
       } else { toast.error(`Error: ${error.message}`); }
     }
   };
@@ -260,7 +270,12 @@ const UserModal = ({ isOpen, onClose, editingUser, users, onSuccess }) => {
             </div>
 
             <SelectField label="Role" name="role" value={formData.role} onChange={handleInputChange} options={USER_ROLES} />
-            <FormField label="Designation" name="designation" value={formData.designation} onChange={handleInputChange} icon={Shield} placeholder="Eg: Accountant" />
+            <SelectField label="Designation" name="designation" value={formData.designation}
+              onChange={handleInputChange}
+              options={[...new Set([...designations.filter(d => d.is_active).map(d => d.name), ...(formData.designation ? [formData.designation] : [])])]} />
+            <SelectField label="Department" name="department" value={formData.department}
+              onChange={handleInputChange}
+              options={[...new Set([...departments.filter(d => d.is_active).map(d => d.name), ...(formData.department ? [formData.department] : [])])]} />
 
             <div className="col-span-1 md:col-span-2">
               <div className="flex items-center justify-between mb-3">

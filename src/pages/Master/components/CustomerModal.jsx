@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
 import { Dropdown } from '@/components/ui/dropdown';
+import { FieldError, errorInputClass } from '@/components/ui/field-error';
 import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, ModalTitle } from '@/components/ui/modal';
 import { canEditOrDelete } from '@/lib/permissions';
 import { useConfirm } from '@/hooks/useConfirm';
@@ -23,6 +24,7 @@ const CustomerModal = ({ isOpen, onClose, onSuccess, editingCustomer, user, onDe
   const [submitting, setSubmitting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [ranksList, setRanksList] = useState(propRanks);
+  const [errors, setErrors] = useState({});
 
   const isEditing = !!editingCustomer;
   const canDeleteCustomer = canEditOrDelete(user);
@@ -40,6 +42,7 @@ const CustomerModal = ({ isOpen, onClose, onSuccess, editingCustomer, user, onDe
   }, [isOpen, propRanks]);
 
   useEffect(() => {
+    setErrors({});
     if (!isOpen) {
       if (!editingCustomer) {
         setName(''); setLocation(''); setPhoneNumber(''); setEmail(''); setGstNumber(''); setRankId(''); setCrmFollowUp('');
@@ -71,9 +74,15 @@ const CustomerModal = ({ isOpen, onClose, onSuccess, editingCustomer, user, onDe
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!name.trim()) { toast.error('Customer name is required.'); return; }
-    if (phoneNumber && !validatePhone(phoneNumber)) { toast.error('Phone number must be exactly 10 digits.'); return; }
-    if (email && !validateEmail(email)) { toast.error('Please enter a valid email address.'); return; }
+    const nextErrors = {};
+    if (!name.trim()) nextErrors.name = 'Customer name is required.';
+    if (phoneNumber && !validatePhone(phoneNumber)) nextErrors.phoneNumber = 'Phone number must be exactly 10 digits.';
+    if (email && !validateEmail(email)) nextErrors.email = 'Please enter a valid email address.';
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
+      return;
+    }
+    setErrors({});
     setSubmitting(true);
     try {
       const payload = {
@@ -122,12 +131,19 @@ const CustomerModal = ({ isOpen, onClose, onSuccess, editingCustomer, user, onDe
             <h2 className="text-xl font-bold text-slate-800">{isEditing ? 'Edit Customer' : 'Add Customer'}</h2>
           </ModalTitle>
         </ModalHeader>
-        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
+        <form onSubmit={handleSubmit} noValidate className="flex flex-col flex-1 min-h-0">
           <ModalBody className="px-4 sm:px-6">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="sm:col-span-2">
                 <label className="block text-sm font-medium text-slate-700 mb-1">Customer Name <span className="text-red-500">*</span></label>
-                <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Enter customer name" autoFocus />
+                <Input
+                  value={name}
+                  onChange={(e) => { setName(e.target.value); setErrors((p) => ({ ...p, name: undefined })); }}
+                  placeholder="Enter customer name"
+                  className={errorInputClass(errors.name)}
+                  autoFocus
+                />
+                <FieldError message={errors.name} />
               </div>
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">Location</label>
@@ -137,12 +153,24 @@ const CustomerModal = ({ isOpen, onClose, onSuccess, editingCustomer, user, onDe
                 <label className="block text-sm font-medium text-slate-700 mb-1">Phone Number</label>
                 <div className="relative">
                   <span className="absolute inset-y-0 left-0 flex items-center pl-3 text-slate-500 text-sm font-medium pointer-events-none">+91</span>
-                  <Input value={phoneNumber} onChange={(e) => setPhoneNumber(e.target.value.replace(/\D/g, '').slice(0, 10))} placeholder="Enter phone number" className="pl-12" />
+                  <Input
+                    value={phoneNumber}
+                    onChange={(e) => { setPhoneNumber(e.target.value.replace(/\D/g, '').slice(0, 10)); setErrors((p) => ({ ...p, phoneNumber: undefined })); }}
+                    placeholder="Enter phone number"
+                    className={`pl-12 ${errorInputClass(errors.phoneNumber)}`}
+                  />
                 </div>
+                <FieldError message={errors.phoneNumber} />
               </div>
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">Email</label>
-                <Input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Enter email" />
+                <Input
+                  value={email}
+                  onChange={(e) => { setEmail(e.target.value); setErrors((p) => ({ ...p, email: undefined })); }}
+                  placeholder="Enter email"
+                  className={errorInputClass(errors.email)}
+                />
+                <FieldError message={errors.email} />
               </div>
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">GST Number</label>

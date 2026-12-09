@@ -1,4 +1,4 @@
-import { supabase, fetchRangeRowsWithCount } from '../supabase';
+import { supabase, fetchAllRows, fetchRangeRowsWithCount } from '../supabase';
 import { startOfDay, endOfDay } from 'date-fns';
 import ExcelJS from 'exceljs';
 
@@ -53,12 +53,12 @@ export const masterEntityCache = {
 export const getMasterEntityCache = async () => {
   if (masterEntityCache.loaded) return masterEntityCache;
   try {
-    const [uRes, vRes, gRes, cRes, pRes] = await Promise.all([
-      supabase.from('users').select('user_id, full_name, username'),
-      supabase.from('vendors').select('vendor_id, name'),
-      supabase.from('godowns').select('godown_id, name'),
-      supabase.from('customers').select('customer_id, name'),
-      supabase.from('products').select('product_id, name'),
+    const [uRes, vRes, gRes, cRes, allProducts] = await Promise.all([
+      supabase.from('users').select('user_id, full_name, username').in('is_deleted', [true, false]),
+      supabase.from('vendors').select('vendor_id, name').in('is_deleted', [true, false]),
+      supabase.from('godowns').select('godown_id, name').in('is_deleted', [true, false]),
+      supabase.from('customers').select('customer_id, name').in('is_deleted', [true, false]),
+      fetchAllRows(() => supabase.from('products').select('product_id, name').in('is_deleted', [true, false])),
     ]);
 
     (uRes.data || []).forEach((u) => {
@@ -73,7 +73,7 @@ export const getMasterEntityCache = async () => {
     (cRes.data || []).forEach((c) => {
       masterEntityCache.customers[c.customer_id] = c.name;
     });
-    (pRes.data || []).forEach((p) => {
+    (allProducts || []).forEach((p) => {
       masterEntityCache.products[p.product_id] = p.name;
     });
     masterEntityCache.loaded = true;

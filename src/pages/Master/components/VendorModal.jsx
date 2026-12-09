@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import { createVendor, updateVendor, deleteVendor } from '../../../services/vendorService';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
+import { FieldError, errorInputClass } from '@/components/ui/field-error';
 import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, ModalTitle } from '@/components/ui/modal';
 import { canEditOrDelete } from '@/lib/permissions';
 import { useConfirm } from '@/hooks/useConfirm';
@@ -17,11 +18,13 @@ const VendorModal = ({ isOpen, onClose, onSuccess, editingVendor, user, onDelete
   const [gstNumber, setGstNumber] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [errors, setErrors] = useState({});
 
   const isEditing = !!editingVendor;
   const canDeleteVendor = canEditOrDelete(user);
 
   useEffect(() => {
+    setErrors({});
     if (!isOpen) {
       if (!editingVendor) {
         setName(''); setLocation(''); setPhoneNumber(''); setEmail(''); setGstNumber('');
@@ -40,9 +43,15 @@ const VendorModal = ({ isOpen, onClose, onSuccess, editingVendor, user, onDelete
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!name.trim()) { toast.error('Vendor name is required.'); return; }
-    if (phoneNumber && !validatePhone(phoneNumber)) { toast.error('Phone number must be exactly 10 digits.'); return; }
-    if (email && !validateEmail(email)) { toast.error('Please enter a valid email address.'); return; }
+    const nextErrors = {};
+    if (!name.trim()) nextErrors.name = 'Vendor name is required.';
+    if (phoneNumber && !validatePhone(phoneNumber)) nextErrors.phoneNumber = 'Phone number must be exactly 10 digits.';
+    if (email && !validateEmail(email)) nextErrors.email = 'Please enter a valid email address.';
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
+      return;
+    }
+    setErrors({});
     setSubmitting(true);
     try {
       const payload = { name: name.trim(), location: location.trim(), phone_number: phoneNumber.trim(), email: email.trim(), gst_number: gstNumber.trim() };
@@ -83,12 +92,19 @@ const VendorModal = ({ isOpen, onClose, onSuccess, editingVendor, user, onDelete
             <h2 className="text-xl font-bold text-slate-800">{isEditing ? 'Edit Vendor' : 'Add Vendor'}</h2>
           </ModalTitle>
         </ModalHeader>
-        <form onSubmit={handleSubmit}>
+        <form onSubmit={handleSubmit} noValidate>
           <ModalBody>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="sm:col-span-2">
                 <label className="block text-sm font-medium text-slate-700 mb-1">Vendor Name <span className="text-red-500">*</span></label>
-                <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Enter vendor name" autoFocus />
+                <Input
+                  value={name}
+                  onChange={(e) => { setName(e.target.value); setErrors((p) => ({ ...p, name: undefined })); }}
+                  placeholder="Enter vendor name"
+                  className={errorInputClass(errors.name)}
+                  autoFocus
+                />
+                <FieldError message={errors.name} />
               </div>
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">Location</label>
@@ -98,12 +114,24 @@ const VendorModal = ({ isOpen, onClose, onSuccess, editingVendor, user, onDelete
                 <label className="block text-sm font-medium text-slate-700 mb-1">Phone Number</label>
                 <div className="relative">
                   <span className="absolute inset-y-0 left-0 flex items-center pl-3 text-slate-500 text-sm font-medium pointer-events-none">+91</span>
-                  <Input value={phoneNumber} onChange={(e) => setPhoneNumber(e.target.value.replace(/\D/g, '').slice(0, 10))} placeholder="Enter phone number" className="pl-12" />
+                  <Input
+                    value={phoneNumber}
+                    onChange={(e) => { setPhoneNumber(e.target.value.replace(/\D/g, '').slice(0, 10)); setErrors((p) => ({ ...p, phoneNumber: undefined })); }}
+                    placeholder="Enter phone number"
+                    className={`pl-12 ${errorInputClass(errors.phoneNumber)}`}
+                  />
                 </div>
+                <FieldError message={errors.phoneNumber} />
               </div>
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">Email</label>
-                <Input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Enter email" />
+                <Input
+                  value={email}
+                  onChange={(e) => { setEmail(e.target.value); setErrors((p) => ({ ...p, email: undefined })); }}
+                  placeholder="Enter email"
+                  className={errorInputClass(errors.email)}
+                />
+                <FieldError message={errors.email} />
               </div>
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">GST Number</label>

@@ -5,6 +5,7 @@ import { createProduct, updateProduct, deleteProduct, getAllProducts } from '../
 import { getAllGroups } from '../../../services/productGroupingService';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
+import { FieldError, errorInputClass } from '@/components/ui/field-error';
 import {
   Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue,
 } from '@/components/ui/Select';
@@ -52,6 +53,7 @@ const ProductModal = ({
   const [submitting, setSubmitting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [duplicateNotice, setDuplicateNotice] = useState('');
+  const [errors, setErrors] = useState({ groups: {}, products: {} });
 
   const isEditing = !!editingProduct;
   const canDeleteProduct = canEditOrDelete(user);
@@ -163,9 +165,11 @@ const ProductModal = ({
         }],
       }]);
       setDuplicateNotice('');
+      setErrors({ groups: {}, products: {} });
     } else {
       setGroupBlocks([createEmptyGroupBlock()]);
       setDuplicateNotice('');
+      setErrors({ groups: {}, products: {} });
     }
   }, [isOpen, editingProduct, initialValues]);
 
@@ -212,6 +216,19 @@ const ProductModal = ({
 
   const updateProductInGroup = (gIdx, pIdx, patch) => {
     setDuplicateNotice('');
+    const targetProdId = groupBlocks[gIdx]?.products?.[pIdx]?.id;
+    if (targetProdId) {
+      setErrors(prev => {
+        if (!prev.products[targetProdId]) return prev;
+        const nextProds = { ...prev.products };
+        const prodErr = { ...nextProds[targetProdId] };
+        Object.keys(patch).forEach(k => delete prodErr[k]);
+        delete prodErr.duplicate;
+        if (Object.keys(prodErr).length === 0) delete nextProds[targetProdId];
+        else nextProds[targetProdId] = prodErr;
+        return { ...prev, products: nextProds };
+      });
+    }
     setGroupBlocks(prev => {
       const next = [...prev];
       const g = next[gIdx];
@@ -232,6 +249,15 @@ const ProductModal = ({
 
   const updateGroupBlock = (gIdx, patch) => {
     setDuplicateNotice('');
+    const targetGroupId = groupBlocks[gIdx]?.id;
+    if (targetGroupId && 'brand_name' in patch) {
+      setErrors(prev => {
+        if (!prev.groups[targetGroupId]) return prev;
+        const nextGroups = { ...prev.groups };
+        delete nextGroups[targetGroupId];
+        return { ...prev, groups: nextGroups };
+      });
+    }
     setGroupBlocks(prev => {
       const next = [...prev];
       next[gIdx] = { ...next[gIdx], ...patch };
@@ -251,6 +277,55 @@ const ProductModal = ({
     updateGroupBlock(gIdx, { group_id: groupId, brand_name: brand, category: cat });
   };
 
+  // Editing Brand Name or Category directly detaches a mismatched group selection
+  // so submit re-resolves (or creates) the matching product_groups row instead of
+  // keeping the previous group_id.
+  const handleBrandCategoryChange = (gIdx, field, value) => {
+    setDuplicateNotice('');
+    const targetGroupId = groupBlocks[gIdx]?.id;
+    if (targetGroupId && field === 'brand_name') {
+      setErrors(prev => {
+        if (!prev.groups[targetGroupId]) return prev;
+        const nextGroups = { ...prev.groups };
+        delete nextGroups[targetGroupId];
+        return { ...prev, groups: nextGroups };
+      });
+    }
+    setGroupBlocks(prev => {
+      const next = [...prev];
+      const g = next[gIdx];
+      const updatedBrand = field === 'brand_name' ? value : g.brand_name;
+      const updatedCategory = field === 'category' ? value : g.category;
+      const candidateKey = normalizeGroupKey(`${updatedBrand.trim()}${updatedCategory.trim()}`);
+
+      let nextGroupId = g.group_id;
+      let nextIsCreatingNewGroup = g.isCreatingNewGroup;
+
+      if (!g.isCreatingNewGroup && g.group_id) {
+        const currentGroup = groups.find(grp => grp.group_id === g.group_id);
+        if (!currentGroup || normalizeGroupKey(currentGroup.group_name) !== candidateKey) {
+          const matchedGroup = candidateKey
+            ? groups.find(grp => normalizeGroupKey(grp.group_name) === candidateKey)
+            : null;
+          if (matchedGroup) {
+            nextGroupId = matchedGroup.group_id;
+          } else {
+            nextGroupId = '';
+            nextIsCreatingNewGroup = true;
+          }
+        }
+      }
+
+      next[gIdx] = {
+        ...g,
+        [field]: value,
+        group_id: nextGroupId,
+        isCreatingNewGroup: nextIsCreatingNewGroup,
+      };
+      return next;
+    });
+  };
+
   const totalProductsCount = useMemo(() => {
     return groupBlocks.reduce((sum, g) => sum + g.products.length, 0);
   }, [groupBlocks]);
@@ -258,40 +333,33 @@ const ProductModal = ({
   const handleSubmit = async (e) => {
     e.preventDefault();
 
+    const nextGroupErrors = {};
+    const nextProductErrors = {};
+    const setProdErr = (prodId, field, msg) => {
+      nextProductErrors[prodId] = { ...(nextProductErrors[prodId] || {}), [field]: msg };
+    };
+
     // Validate all groups and their products
     for (let gIdx = 0; gIdx < groupBlocks.length; gIdx++) {
       const g = groupBlocks[gIdx];
-      const prefix = groupBlocks.length > 1 ? `Group ${gIdx + 1}: ` : '';
       if (!g.brand_name.trim()) {
-        toast.error(`${prefix}Brand name is required. Please select a group or enter a brand name.`);
-        return;
+        nextGroupErrors[g.id] = { brand_name: 'Brand name is required.' };
       }
       for (let pIdx = 0; pIdx < g.products.length; pIdx++) {
         const p = g.products[pIdx];
-        const prodPrefix = groupBlocks.length > 1
-          ? `Group ${gIdx + 1}, Product ${pIdx + 1}: `
-          : (g.products.length > 1 ? `Product ${pIdx + 1}: ` : '');
         const muxVal = String(p.mux ?? '').trim();
         if (!muxVal) {
-          toast.error(`${prodPrefix}Mux (Weight) is required.`);
-          return;
+          setProdErr(p.id, 'mux', 'Mux (Weight) is required.');
+        } else {
+          const match = muxVal.match(/(\d+(\.\d+)?)/);
+          if (!match || parseFloat(match[1]) <= 0) {
+            setProdErr(p.id, 'mux', 'Enter a positive weight (e.g., 30 Kg).');
+          }
         }
-        const match = muxVal.match(/(\d+(\.\d+)?)/);
-        if (!match || parseFloat(match[1]) <= 0) {
-          toast.error(`${prodPrefix}Mux (Weight) must contain a valid positive number (e.g., 30 Kg).`);
-          return;
-        }
-      }
-    }
-
-    // Lead Time / Safety Factor are optional, but must be non-negative numbers when filled
-    for (const g of groupBlocks) {
-      for (const p of g.products) {
         for (const [field, label] of [['lead_time', 'Lead Time'], ['safety_factor', 'Safety Factor']]) {
           const v = String(p[field] ?? '').trim();
           if (v && (isNaN(Number(v)) || Number(v) < 0)) {
-            toast.error(`${label} must be a valid non-negative number.`);
-            return;
+            setProdErr(p.id, field, `${label} must be 0 or greater.`);
           }
         }
       }
@@ -299,21 +367,24 @@ const ProductModal = ({
 
     // Check duplicate keys across the entire form
     const seenKeys = new Set();
-    let productCounter = 1;
     for (let gIdx = 0; gIdx < groupBlocks.length; gIdx++) {
       const g = groupBlocks[gIdx];
       for (let pIdx = 0; pIdx < g.products.length; pIdx++) {
         const p = g.products[pIdx];
         const key = `${(g.brand_name || '').trim().toLowerCase()}|${(g.category || '').trim().toLowerCase()}|${(p.product_type || '').trim().toLowerCase()}|${(p.mux || '').trim().toLowerCase()}`;
         if (seenKeys.has(key)) {
-          toast.error(`Product ${productCounter} has the exact same Brand, Category, Size & Mux as another product in this form.`);
-          return;
+          setProdErr(p.id, 'duplicate', 'Duplicate Brand, Category, Size & Mux in this form.');
         }
         seenKeys.add(key);
-        productCounter++;
       }
     }
 
+    if (Object.keys(nextGroupErrors).length > 0 || Object.keys(nextProductErrors).length > 0) {
+      setErrors({ groups: nextGroupErrors, products: nextProductErrors });
+      return;
+    }
+
+    setErrors({ groups: {}, products: {} });
     setDuplicateNotice('');
     setSubmitting(true);
 
@@ -401,7 +472,7 @@ const ProductModal = ({
   };
 
   const handleDelete = async () => {
-    if (!(await confirm(`Delete product "${editingProduct?.name}"? This cannot be undone.`))) return;
+    if (!(await confirm(`Delete product "${editingProduct?.name}"? It will be removed from active products, while all its stock transactions and purchase/sales history will remain preserved.`))) return;
     setDeleting(true);
     try {
       await deleteProduct(editingProduct.product_id);
@@ -424,7 +495,7 @@ const ProductModal = ({
             </h2>
           </ModalTitle>
         </ModalHeader>
-        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0 overflow-hidden">
+        <form onSubmit={handleSubmit} noValidate className="flex flex-col flex-1 min-h-0 overflow-hidden">
           <ModalBody className="space-y-4 px-3 sm:px-6 py-4 sm:py-5">
             {duplicateNotice && (
               <div className="flex items-start gap-2 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-sm text-amber-800">
@@ -541,11 +612,11 @@ const ProductModal = ({
                       </div>
                       <Input
                         value={group.brand_name}
-                        onChange={(e) => updateGroupBlock(gIdx, { brand_name: e.target.value })}
+                        onChange={(e) => handleBrandCategoryChange(gIdx, 'brand_name', e.target.value)}
                         placeholder="Ex: Ambuja"
-                        readOnly={!group.isCreatingNewGroup && !!group.group_id}
-                        className={`h-9 text-xs ${!group.isCreatingNewGroup && group.group_id ? "bg-slate-50 text-slate-700 cursor-not-allowed border-dashed" : ""}`}
+                        className={`h-9 text-xs ${errorInputClass(errors.groups[group.id]?.brand_name)}`}
                       />
+                      <FieldError message={errors.groups[group.id]?.brand_name} />
                     </div>
 
                     {/* 3. Category */}
@@ -557,10 +628,9 @@ const ProductModal = ({
                       </div>
                       <Input
                         value={group.category}
-                        onChange={(e) => updateGroupBlock(gIdx, { category: e.target.value })}
+                        onChange={(e) => handleBrandCategoryChange(gIdx, 'category', e.target.value)}
                         placeholder="Ex: Cement"
-                        readOnly={!group.isCreatingNewGroup && !!group.group_id}
-                        className={`h-9 text-xs ${!group.isCreatingNewGroup && group.group_id ? "bg-slate-50 text-slate-700 cursor-not-allowed border-dashed" : ""}`}
+                        className="h-9 text-xs"
                       />
                     </div>
                   </div>
@@ -591,8 +661,11 @@ const ProductModal = ({
                       }
                       const computedName = formattedMux ? `${baseName} (${formattedMux})` : baseName;
 
+                      const prodErr = errors.products[prod.id] || {};
+
                       return (
-                        <div key={prod.id} className="grid grid-cols-2 md:grid-cols-14 gap-2.5 items-end md:items-center p-2.5 md:p-0 rounded-lg border border-slate-100 md:border-0 bg-slate-50/60 md:bg-transparent">
+                        <div key={prod.id} className="space-y-1">
+                        <div className="grid grid-cols-2 md:grid-cols-14 gap-2.5 items-start p-2.5 md:p-0 rounded-lg border border-slate-100 md:border-0 bg-slate-50/60 md:bg-transparent">
                           {/* 1. Size */}
                           <div className="col-span-1 md:col-span-2 min-w-0">
                             <label className="md:hidden block text-[11px] font-semibold text-slate-600 mb-1">Size</label>
@@ -627,8 +700,9 @@ const ProductModal = ({
                               value={prod.mux}
                               onChange={(e) => updateProductInGroup(gIdx, pIdx, { mux: e.target.value })}
                               placeholder="Ex: 32 Kg"
-                              className="h-9 text-xs"
+                              className={`h-9 text-xs ${errorInputClass(prodErr.mux)}`}
                             />
+                            <FieldError message={prodErr.mux} />
                           </div>
 
                           {/* 4. Lead Time (Days) */}
@@ -641,8 +715,9 @@ const ProductModal = ({
                               value={prod.lead_time}
                               onChange={(e) => updateProductInGroup(gIdx, pIdx, { lead_time: e.target.value })}
                               placeholder="Ex: 7"
-                              className="h-9 text-xs"
+                              className={`h-9 text-xs ${errorInputClass(prodErr.lead_time)}`}
                             />
+                            <FieldError message={prodErr.lead_time} />
                           </div>
 
                           {/* 5. Safety Factor */}
@@ -655,8 +730,9 @@ const ProductModal = ({
                               value={prod.safety_factor}
                               onChange={(e) => updateProductInGroup(gIdx, pIdx, { safety_factor: e.target.value })}
                               placeholder="Ex: 1.5"
-                              className="h-9 text-xs"
+                              className={`h-9 text-xs ${errorInputClass(prodErr.safety_factor)}`}
                             />
+                            <FieldError message={prodErr.safety_factor} />
                           </div>
 
                           {/* 6. Product Name */}
@@ -674,7 +750,7 @@ const ProductModal = ({
 
                           {/* Remove row button */}
                           {group.products.length > 1 && !isEditing && (
-                            <div className="col-span-2 md:col-span-1 flex justify-end md:justify-center">
+                            <div className="col-span-2 md:col-span-1 flex justify-end md:justify-center md:pt-1">
                               <button
                                 type="button"
                                 onClick={() => removeProductFromGroup(gIdx, pIdx)}
@@ -685,6 +761,8 @@ const ProductModal = ({
                               </button>
                             </div>
                           )}
+                        </div>
+                        <FieldError message={prodErr.duplicate} />
                         </div>
                       );
                     })}

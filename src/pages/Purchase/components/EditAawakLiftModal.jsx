@@ -9,10 +9,12 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { DatePicker } from '@/components/ui/date-picker';
 import { Dropdown } from '@/components/ui/dropdown';
+import { FieldError, errorInputClass } from '@/components/ui/field-error';
 import { canEditOrDelete } from '../../../lib/permissions';
 
 const EditAawakLiftModal = ({ isOpen, onClose, delivery, activeSubTab, products = [], transporters = [], godowns = [], user, onSuccess }) => {
   const [submitting, setSubmitting] = useState(false);
+  const [errors, setErrors] = useState({});
   const [form, setForm] = useState({
     lifting_number: '',
     delivery_date: '',
@@ -45,6 +47,7 @@ const EditAawakLiftModal = ({ isOpen, onClose, delivery, activeSubTab, products 
   const canEditTransporter = delivery?.status === 'In Transit' || activeSubTab === 'pending';
 
   useEffect(() => {
+    setErrors({});
     if (delivery && isOpen) {
       const item = delivery.purchase_indent_items || {};
       const prod = item.products || {};
@@ -120,6 +123,7 @@ const EditAawakLiftModal = ({ isOpen, onClose, delivery, activeSubTab, products 
 
   const handleChange = (field, value) => {
     setForm(prev => ({ ...prev, [field]: value }));
+    if (errors[field]) setErrors(prev => ({ ...prev, [field]: undefined }));
   };
 
   const handleDispatchKgChange = (val) => {
@@ -168,29 +172,28 @@ const EditAawakLiftModal = ({ isOpen, onClose, delivery, activeSubTab, products 
     }
     if (!delivery) return;
 
-    if (!form.lifting_number?.trim()) {
-      toast.error('Lifting number is required');
-      return;
-    }
+    const nextErrors = {};
+    if (!form.lifting_number?.trim()) nextErrors.lifting_number = 'Lifting number is required.';
 
     if (form.status === 'Arrived') {
-      if (!form.godown_id) {
-        toast.error('Select a destination godown before saving as Arrived');
-        return;
-      }
+      if (!form.godown_id) nextErrors.godown_id = 'Select a destination godown before saving as Arrived.';
       if (form.received_quantity !== '' && Number(form.received_quantity) <= 0) {
-        toast.error('Received quantity must be greater than zero');
-        return;
+        nextErrors.received_quantity = 'Received quantity must be greater than zero.';
       }
     }
 
     if (form.receiving_date) {
       const today = new Date().toISOString().slice(0, 10);
       if (form.receiving_date > today) {
-        toast.error('Receiving date cannot be a future date');
-        return;
+        nextErrors.receiving_date = 'Receiving date cannot be a future date.';
       }
     }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
+      return;
+    }
+    setErrors({});
 
     setSubmitting(true);
     try {
@@ -270,7 +273,7 @@ const EditAawakLiftModal = ({ isOpen, onClose, delivery, activeSubTab, products 
           </div>
         </ModalHeader>
 
-        <form onSubmit={handleSubmit} className="flex flex-col flex-1 overflow-hidden">
+        <form onSubmit={handleSubmit} noValidate className="flex flex-col flex-1 overflow-hidden">
           <ModalBody className="space-y-4 py-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               {/* Lifting Number (Read-only across all sections) */}
@@ -283,8 +286,9 @@ const EditAawakLiftModal = ({ isOpen, onClose, delivery, activeSubTab, products 
                   readOnly
                   disabled
                   value={form.lifting_number}
-                  className="h-9 text-xs bg-slate-100 text-slate-500 cursor-not-allowed select-none"
+                  className={`h-9 text-xs bg-slate-100 text-slate-500 cursor-not-allowed select-none ${errorInputClass(errors.lifting_number)}`}
                 />
+                <FieldError message={errors.lifting_number} />
               </div>
 
               {/* Dispatch Date (Read-only) */}
@@ -417,8 +421,9 @@ const EditAawakLiftModal = ({ isOpen, onClose, delivery, activeSubTab, products 
                   showActions
                   value={form.receiving_date}
                   onChange={e => handleChange('receiving_date', e.target.value)}
-                  className="h-9 text-xs"
+                  className={`h-9 text-xs ${errorInputClass(errors.receiving_date)}`}
                 />
+                <FieldError message={errors.receiving_date} />
               </div>
 
               {/* Received Qty */}
@@ -433,8 +438,9 @@ const EditAawakLiftModal = ({ isOpen, onClose, delivery, activeSubTab, products 
                   placeholder="0.00"
                   value={form.received_quantity}
                   onChange={e => handleChange('received_quantity', e.target.value)}
-                  className="h-9 text-xs font-bold text-emerald-700"
+                  className={`h-9 text-xs font-bold text-emerald-700 ${errorInputClass(errors.received_quantity)}`}
                 />
+                <FieldError message={errors.received_quantity} />
               </div>
 
               {/* Godown Name */}
@@ -445,7 +451,7 @@ const EditAawakLiftModal = ({ isOpen, onClose, delivery, activeSubTab, products 
                 <select
                   value={form.godown_id}
                   onChange={e => handleChange('godown_id', e.target.value)}
-                  className="w-full h-9 text-xs px-2.5 rounded-md border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-primary/30"
+                  className={`w-full h-9 text-xs px-2.5 rounded-md border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-primary/30 ${errorInputClass(errors.godown_id)}`}
                 >
                   <option value="">Select godown...</option>
                   {godowns.map(g => (
@@ -459,6 +465,7 @@ const EditAawakLiftModal = ({ isOpen, onClose, delivery, activeSubTab, products 
                     </option>
                   )}
                 </select>
+                <FieldError message={errors.godown_id} />
               </div>
 
               {/* Status */}

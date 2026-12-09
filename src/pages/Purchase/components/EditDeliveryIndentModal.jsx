@@ -6,10 +6,12 @@ import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter } from '@/comp
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { DatePicker } from '@/components/ui/date-picker';
+import { FieldError, errorInputClass } from '@/components/ui/field-error';
 import { canEditOrDelete } from '../../../lib/permissions';
 
 const EditDeliveryIndentModal = ({ isOpen, onClose, item, products = [], vendors = [], user, onSuccess }) => {
   const [submitting, setSubmitting] = useState(false);
+  const [errors, setErrors] = useState({});
   const [form, setForm] = useState({
     indent_date: '',
     indent_number: '',
@@ -22,6 +24,7 @@ const EditDeliveryIndentModal = ({ isOpen, onClose, item, products = [], vendors
   });
 
   useEffect(() => {
+    setErrors({});
     if (item && isOpen) {
       const indent = item.purchase_indents || {};
       const savedRate = (item.rate != null && item.rate !== '') || (item.approved_rate != null && item.approved_rate !== '') 
@@ -45,6 +48,7 @@ const EditDeliveryIndentModal = ({ isOpen, onClose, item, products = [], vendors
 
   const handleChange = (field, value) => {
     setForm(prev => ({ ...prev, [field]: value }));
+    if (errors[field]) setErrors(prev => ({ ...prev, [field]: undefined }));
   };
 
   const handleSubmit = async (e) => {
@@ -55,18 +59,15 @@ const EditDeliveryIndentModal = ({ isOpen, onClose, item, products = [], vendors
     }
     if (!item) return;
 
-    if (!form.indent_number?.trim()) {
-      toast.error('Indent number is required');
+    const nextErrors = {};
+    if (!form.indent_number?.trim()) nextErrors.indent_number = 'Indent number is required.';
+    if (!form.product_id) nextErrors.product_id = 'Please select a product.';
+    if (!form.quantity || Number(form.quantity) <= 0) nextErrors.quantity = 'Please enter a valid quantity.';
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
       return;
     }
-    if (!form.product_id) {
-      toast.error('Please select a product');
-      return;
-    }
-    if (!form.quantity || Number(form.quantity) <= 0) {
-      toast.error('Please enter a valid quantity');
-      return;
-    }
+    setErrors({});
 
     setSubmitting(true);
     try {
@@ -116,7 +117,7 @@ const EditDeliveryIndentModal = ({ isOpen, onClose, item, products = [], vendors
           </div>
         </ModalHeader>
 
-        <form onSubmit={handleSubmit} className="flex flex-col flex-1 overflow-hidden">
+        <form onSubmit={handleSubmit} noValidate className="flex flex-col flex-1 overflow-hidden">
           <ModalBody className="space-y-4 py-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               {/* Indent Number */}
@@ -129,8 +130,9 @@ const EditDeliveryIndentModal = ({ isOpen, onClose, item, products = [], vendors
                   readOnly
                   disabled
                   value={form.indent_number}
-                  className="h-9 text-xs bg-slate-100 text-slate-500 cursor-not-allowed select-none"
+                  className={`h-9 text-xs bg-slate-100 text-slate-500 cursor-not-allowed select-none ${errorInputClass(errors.indent_number)}`}
                 />
+                <FieldError message={errors.indent_number} />
               </div>
 
               {/* Indent Date */}
@@ -188,7 +190,7 @@ const EditDeliveryIndentModal = ({ isOpen, onClose, item, products = [], vendors
                 <select
                   value={form.product_id}
                   onChange={e => handleChange('product_id', e.target.value)}
-                  className="w-full h-9 text-xs px-2.5 rounded-md border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-primary/30"
+                  className={`w-full h-9 text-xs px-2.5 rounded-md border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-primary/30 ${errorInputClass(errors.product_id)}`}
                 >
                   <option value="">Select product...</option>
                   {products.map(p => (
@@ -202,6 +204,7 @@ const EditDeliveryIndentModal = ({ isOpen, onClose, item, products = [], vendors
                     </option>
                   )}
                 </select>
+                <FieldError message={errors.product_id} />
               </div>
 
               {/* Quantity */}
@@ -213,12 +216,12 @@ const EditDeliveryIndentModal = ({ isOpen, onClose, item, products = [], vendors
                   type="number"
                   step="any"
                   min="0.01"
-                  required
                   placeholder="0"
                   value={form.quantity}
                   onChange={e => handleChange('quantity', e.target.value)}
-                  className="h-9 text-xs"
+                  className={`h-9 text-xs ${errorInputClass(errors.quantity)}`}
                 />
+                <FieldError message={errors.quantity} />
               </div>
 
               {/* Rate */}

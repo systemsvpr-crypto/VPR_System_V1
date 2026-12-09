@@ -9,6 +9,7 @@ import {
   Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue,
 } from '@/components/ui/Select';
 import { Dropdown } from '@/components/ui/dropdown';
+import { FieldError, errorInputClass } from '@/components/ui/field-error';
 import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, ModalTitle, ModalDescription } from '@/components/ui/modal';
 import ImpactPreview from './ImpactPreview';
 import { sanitizeQtyInput, formatQty } from '@/lib/qty';
@@ -36,6 +37,7 @@ const DispatchModal = ({ isOpen, onClose, onBulkClick, products, godowns, produc
   // per-product-in-that-grouping { checked, qty, godown_id } selections.
   const [selectedGrouping, setSelectedGrouping] = useState('');
   const [groupingRows, setGroupingRows] = useState({});
+  const [errors, setErrors] = useState({ rowErrors: {} });
 
   const isEditing = !!editingTransaction;
   const useGroupingPicker = !isEditing;
@@ -69,6 +71,7 @@ const DispatchModal = ({ isOpen, onClose, onBulkClick, products, godowns, produc
     : [];
 
   useEffect(() => {
+    setErrors({ rowErrors: {} });
     if (!isOpen) {
       setForm({ product_id: '', godown_id: '', qty: '', txn_date: new Date().toISOString().split('T')[0] });
       setSelectedGrouping('');
@@ -174,6 +177,7 @@ const DispatchModal = ({ isOpen, onClose, onBulkClick, products, godowns, produc
   const handleGroupingChange = (value) => {
     setSelectedGrouping(value);
     setGroupingRows({});
+    setErrors({ rowErrors: {} });
   };
 
   // A row can't be checked/dispatched at all once its selected godown has
@@ -193,6 +197,7 @@ const DispatchModal = ({ isOpen, onClose, onBulkClick, products, godowns, produc
       toast.error(`Stock not available for ${product.name}. Dispatch not completed.`);
       return;
     }
+    setErrors(prev => ({ ...prev, selection: undefined }));
     setGroupingRows(prev => ({
       ...prev,
       [productId]: { ...prev[productId], checked: !prev[productId]?.checked },
@@ -203,6 +208,7 @@ const DispatchModal = ({ isOpen, onClose, onBulkClick, products, godowns, produc
   const allGroupingProductsChecked = selectableGroupingProducts.length > 0 && selectableGroupingProducts.every(p => groupingRows[p.product_id]?.checked);
 
   const toggleSelectAllGroupingProducts = (selectAll) => {
+    setErrors(prev => ({ ...prev, selection: undefined }));
     setGroupingRows(prev => {
       const next = { ...prev };
       selectableGroupingProducts.forEach(p => {
@@ -213,6 +219,10 @@ const DispatchModal = ({ isOpen, onClose, onBulkClick, products, godowns, produc
   };
 
   const setGroupingQty = (productId, value) => {
+    setErrors(prev => {
+      if (!prev.rowErrors?.[productId]?.qty) return prev;
+      return { ...prev, rowErrors: { ...prev.rowErrors, [productId]: { ...prev.rowErrors[productId], qty: undefined } } };
+    });
     setGroupingRows(prev => ({
       ...prev,
       [productId]: { ...prev[productId], qty: sanitizeQtyInput(value) },
@@ -223,6 +233,10 @@ const DispatchModal = ({ isOpen, onClose, onBulkClick, products, godowns, produc
   // unchecks it — a stale "checked" from a previous godown shouldn't
   // silently survive into one that's out of stock.
   const setGroupingGodown = (productId, godownId) => {
+    setErrors(prev => {
+      if (!prev.rowErrors?.[productId]?.godown_id) return prev;
+      return { ...prev, rowErrors: { ...prev.rowErrors, [productId]: { ...prev.rowErrors[productId], godown_id: undefined } } };
+    });
     setGroupingRows(prev => {
       const product = groupingProducts.find(p => p.product_id === productId);
       const stockEntries = productStockMap[productId];
@@ -253,10 +267,16 @@ const DispatchModal = ({ isOpen, onClose, onBulkClick, products, godowns, produc
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!isEditing) return; // Grouping picker's only save action is the Save All button.
-    if (!form.product_id || !form.godown_id || form.qty === '' || form.qty === undefined || form.qty === null || Number(form.qty) < 0) {
-      toast.error('All fields required with valid qty.');
+    const nextErrors = { rowErrors: {} };
+    if (!form.product_id) nextErrors.product_id = 'Select a product.';
+    if (!form.godown_id) nextErrors.godown_id = 'Select a godown.';
+    if (form.qty === '' || form.qty === undefined || form.qty === null || Number(form.qty) < 0) nextErrors.qty = 'Enter a valid quantity.';
+    if (!form.txn_date) nextErrors.txn_date = 'Select a date.';
+    if (nextErrors.product_id || nextErrors.godown_id || nextErrors.qty || nextErrors.txn_date) {
+      setErrors(nextErrors);
       return;
     }
+    setErrors({ rowErrors: {} });
     setSubmitting(true);
     try {
       await editTransaction(editingTransaction.txn_id, { ...form, created_by: user?.user_id });
@@ -270,25 +290,30 @@ const DispatchModal = ({ isOpen, onClose, onBulkClick, products, godowns, produc
   // Grouping picker: reads straight from the current checklist (groupingRows)
   // — every checked product is validated and dispatched in one shot here.
   const handleSaveAll = async () => {
-    if (!form.txn_date) { toast.error('Select a date.'); return; }
+    const nextErrors = { rowErrors: {} };
+    if (!form.txn_date) nextErrors.txn_date = 'Select a date.';
 
     const checkedRows = groupingProducts
       .filter(p => groupingRows[p.product_id]?.checked)
       .map(p => ({ product: p, qty: groupingRows[p.product_id]?.qty ?? '', godown_id: getGroupingRowGodown(p.product_id) }));
 
-    if (checkedRows.length === 0) { toast.error('Select at least one product.'); return; }
+    if (checkedRows.length === 0) {
+      nextErrors.selection = 'Select at least one product.';
+    } else {
+      checkedRows.forEach(({ product, qty, godown_id }) => {
+        const rowErr = {};
+        if (!godown_id) rowErr.godown_id = 'Select a godown.';
+        if (qty === '' || Number(qty) <= 0) rowErr.qty = 'Enter valid qty.';
+        if (!getGroupingRowStatus(product).ok) rowErr.qty = getGroupingRowStatus(product).msg;
+        if (Object.keys(rowErr).length > 0) nextErrors.rowErrors[product.product_id] = rowErr;
+      });
+    }
 
-    const missingGodownRow = checkedRows.find(({ godown_id }) => !godown_id);
-    if (missingGodownRow) { toast.error(`Select a godown for ${missingGodownRow.product.name}.`); return; }
-
-    const invalidRow = checkedRows.find(({ qty }) => qty === '' || Number(qty) <= 0);
-    if (invalidRow) { toast.error(`Enter a valid quantity for ${invalidRow.product.name}.`); return; }
-
-    const insufficientRow = checkedRows.find(({ product }) => !getGroupingRowStatus(product).ok);
-    if (insufficientRow) {
-      toast.error(`Stock not available for ${insufficientRow.product.name}. Dispatch not completed.`);
+    if (nextErrors.txn_date || nextErrors.selection || Object.keys(nextErrors.rowErrors).length > 0) {
+      setErrors(nextErrors);
       return;
     }
+    setErrors({ rowErrors: {} });
 
     setSubmitting(true);
     try {
@@ -356,7 +381,7 @@ const DispatchModal = ({ isOpen, onClose, onBulkClick, products, godowns, produc
           )}
           <ModalDescription className="sr-only">{isEditing ? 'Editing dispatch out entry' : 'Dispatch stock out'}</ModalDescription>
         </ModalHeader>
-        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0 overflow-hidden">
+        <form onSubmit={handleSubmit} noValidate className="flex flex-col flex-1 min-h-0 overflow-hidden">
           <ModalBody>
             <div className={isEditing ? "grid grid-cols-5 gap-6" : ""}>
               <div className={isEditing ? "col-span-2 space-y-4" : "space-y-4"}>
@@ -377,7 +402,9 @@ const DispatchModal = ({ isOpen, onClose, onBulkClick, products, godowns, produc
                     <div>
                       <label className="block text-sm font-medium text-slate-700 mb-1">Date</label>
                       <DatePicker value={form.txn_date}
-                        onChange={(e) => setForm({ ...form, txn_date: e.target.value })} />
+                        onChange={(e) => { setForm({ ...form, txn_date: e.target.value }); setErrors(p => ({ ...p, txn_date: undefined })); }}
+                        className={errorInputClass(errors.txn_date)} />
+                      <FieldError message={errors.txn_date} />
                     </div>
                     {selectedGrouping && (
                       <div className="border border-slate-200 rounded-lg overflow-hidden">
@@ -406,6 +433,7 @@ const DispatchModal = ({ isOpen, onClose, onBulkClick, products, godowns, produc
                                 const stockEntries = productStockMap[p.product_id];
                                 const status = getGroupingRowStatus(p);
                                 const outOfStock = isGroupingRowOutOfStock(p);
+                                const rowErr = errors.rowErrors?.[p.product_id] || {};
                                 return (
                                   <tr key={p.product_id} className={!status.ok ? 'bg-rose-50/70' : row.checked ? 'bg-primary/5' : ''}>
                                     <td className="px-3 py-2 text-center">
@@ -434,26 +462,29 @@ const DispatchModal = ({ isOpen, onClose, onBulkClick, products, godowns, produc
                                         );
                                       })()}
                                     </td>
-                                    <td className="px-3 py-2">
+                                    <td className="px-3 py-2 align-top">
                                       <Dropdown
                                         value={getGroupingRowGodown(p.product_id)}
                                         onValueChange={(v) => setGroupingGodown(p.product_id, v)}
                                         options={activeGodowns.map(g => ({ value: g.godown_id, label: g.name }))}
                                         placeholder="Godown..."
                                         searchPlaceholder="Search godowns..."
-                                        className="w-full h-8 text-xs"
+                                        className={`w-full h-8 text-xs ${errorInputClass(rowErr.godown_id)}`}
                                       />
+                                      <FieldError message={rowErr.godown_id} />
                                     </td>
-                                    <td className="px-3 py-2">
+                                    <td className="px-3 py-2 align-top">
                                       <Input type="text" inputMode="decimal" placeholder={outOfStock ? 'Out of stock' : 'Qty'}
                                         value={row.qty || ''} disabled={outOfStock}
                                         onChange={(e) => setGroupingQty(p.product_id, e.target.value)}
-                                        className={`h-8 text-xs text-center w-20 ${!status.ok ? 'border-rose-300 text-rose-700 focus-visible:ring-rose-300 placeholder-rose-400' : ''} ${outOfStock ? 'disabled:opacity-100 disabled:bg-rose-50' : ''}`} />
-                                      {!status.ok && (
+                                        className={`h-8 text-xs text-center w-20 ${(!status.ok || rowErr.qty) ? 'border-rose-300 text-rose-700 focus-visible:ring-rose-300 placeholder-rose-400' : ''} ${outOfStock ? 'disabled:opacity-100 disabled:bg-rose-50' : ''}`} />
+                                      {!status.ok ? (
                                         <div className="text-[10px] text-rose-600 font-semibold mt-0.5 leading-tight flex items-center justify-center gap-1 whitespace-nowrap">
                                           <AlertCircle size={10} />
                                           {status.msg}
                                         </div>
+                                      ) : (
+                                        <FieldError message={rowErr.qty} />
                                       )}
                                     </td>
                                   </tr>
@@ -464,19 +495,21 @@ const DispatchModal = ({ isOpen, onClose, onBulkClick, products, godowns, produc
                         </div>
                       </div>
                     )}
+                    <FieldError message={errors.selection} />
                   </>
                 ) : (
                   <>
                     <div>
                       <label className="block text-sm font-medium text-slate-700 mb-1">Product</label>
-                      <Dropdown value={form.product_id} onValueChange={(v) => setForm({ ...form, product_id: v })} options={products.map(p => ({ value: p.product_id, label: p.name }))} placeholder="Select Product" renderOption={renderProductOption} disabled={isEditing} contentClassName="w-full">
+                      <Dropdown value={form.product_id} onValueChange={(v) => { setForm({ ...form, product_id: v }); setErrors(p => ({ ...p, product_id: undefined })); }} options={products.map(p => ({ value: p.product_id, label: p.name }))} placeholder="Select Product" renderOption={renderProductOption} disabled={isEditing} contentClassName="w-full" className={errorInputClass(errors.product_id)}>
                         {selectedProduct?.name}
                       </Dropdown>
+                      <FieldError message={errors.product_id} />
                     </div>
                     <div>
                       <label className="block text-sm font-medium text-slate-700 mb-1">Godown</label>
-                      <Select value={form.godown_id} onValueChange={(v) => setForm({ ...form, godown_id: v })}>
-                        <SelectTrigger className="w-full h-10"><SelectValue placeholder="Select Godown" /></SelectTrigger>
+                      <Select value={form.godown_id} onValueChange={(v) => { setForm({ ...form, godown_id: v }); setErrors(p => ({ ...p, godown_id: undefined })); }}>
+                        <SelectTrigger className={`w-full h-10 ${errorInputClass(errors.godown_id)}`}><SelectValue placeholder="Select Godown" /></SelectTrigger>
                         <SelectContent>
                           <SelectGroup>
                             <SelectLabel>Godown</SelectLabel>
@@ -484,6 +517,7 @@ const DispatchModal = ({ isOpen, onClose, onBulkClick, products, godowns, produc
                           </SelectGroup>
                         </SelectContent>
                       </Select>
+                      <FieldError message={errors.godown_id} />
                     </div>
                     {balance !== null && (
                       <div className={`rounded-lg px-3 py-1.5 text-sm ${sufficient ? 'bg-green-50 text-green-700' : 'bg-rose-50 text-rose-700'}`}>
@@ -495,12 +529,16 @@ const DispatchModal = ({ isOpen, onClose, onBulkClick, products, godowns, produc
                       <div>
                         <label className="block text-sm font-medium text-slate-700 mb-1">Quantity</label>
                         <Input type="number" step="0.01" min="0" placeholder="Qty" value={form.qty}
-                          onChange={(e) => setForm({ ...form, qty: sanitizeQtyInput(e.target.value) })} />
+                          onChange={(e) => { setForm({ ...form, qty: sanitizeQtyInput(e.target.value) }); setErrors(p => ({ ...p, qty: undefined })); }}
+                          className={errorInputClass(errors.qty)} />
+                        <FieldError message={errors.qty} />
                       </div>
                       <div>
                         <label className="block text-sm font-medium text-slate-700 mb-1">Date</label>
                         <DatePicker value={form.txn_date}
-                          onChange={(e) => setForm({ ...form, txn_date: e.target.value })} />
+                          onChange={(e) => { setForm({ ...form, txn_date: e.target.value }); setErrors(p => ({ ...p, txn_date: undefined })); }}
+                          className={errorInputClass(errors.txn_date)} />
+                        <FieldError message={errors.txn_date} />
                       </div>
                     </div>
                   </>

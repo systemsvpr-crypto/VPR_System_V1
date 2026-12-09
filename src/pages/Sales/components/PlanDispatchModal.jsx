@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Dropdown } from '@/components/ui/dropdown';
 import { DatePicker } from '@/components/ui/date-picker';
+import { FieldError, errorInputClass } from '@/components/ui/field-error';
 import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter } from '@/components/ui/modal';
 import { sanitizeQtyInput } from '@/lib/qty';
 
@@ -66,6 +67,7 @@ const PlanDispatchModal = ({ isOpen, onClose, item, godowns, user, onSave }) => 
   const [isSaving, setIsSaving] = useState(false);
   const [stockMap, setStockMap] = useState({});   // { godown_id: current_stock }
   const [stockLoading, setStockLoading] = useState(false);
+  const [errors, setErrors] = useState({});
 
   /* ── derived quantities ─────────────────────────────────── */
   const orderedQty = Number(item?.quantity || 0);
@@ -97,6 +99,7 @@ const PlanDispatchModal = ({ isOpen, onClose, item, godowns, user, onSave }) => 
 
   /* ── reset on open ──────────────────────────────────────── */
   useEffect(() => {
+    setErrors({});
     if (isOpen && item) {
       setEditingPlanId(null);
       const latestPrice = activePlans.length > 0
@@ -130,6 +133,7 @@ const PlanDispatchModal = ({ isOpen, onClose, item, godowns, user, onSave }) => 
 
   /* ── edit an existing plan ──────────────────────────────── */
   const startEdit = (plan) => {
+    setErrors({});
     setEditingPlanId(plan.plan_id);
     setUnitPrice(String(plan.unit_price || item?.unit_price || ''));
     setForm({
@@ -144,6 +148,7 @@ const PlanDispatchModal = ({ isOpen, onClose, item, godowns, user, onSave }) => 
   };
 
   const cancelEdit = () => {
+    setErrors({});
     setEditingPlanId(null);
     setForm({ ...EMPTY_FORM, godown_id: item?.godown_id || '' });
   };
@@ -155,11 +160,17 @@ const PlanDispatchModal = ({ isOpen, onClose, item, godowns, user, onSave }) => 
   /* ── save ───────────────────────────────────────────────── */
   const handleSave = async () => {
     const qty = Number(form.quantity);
-    if (!qty || qty <= 0) { toast.error('Enter a valid dispatch quantity.'); return; }
-    if (qty > remainingQty) { toast.error(`Quantity (${qty}) exceeds remaining (${remainingQty}).`); return; }
-    if (!form.godown_id) { toast.error('Please select a godown.'); return; }
-    if (!form.dispatch_date) { toast.error('Please select a dispatch date.'); return; }
-    if (!unitPrice || Number(unitPrice) <= 0) { toast.error('Enter a valid unit price.'); return; }
+    const nextErrors = {};
+    if (!qty || qty <= 0) nextErrors.quantity = 'Enter a valid dispatch quantity.';
+    else if (qty > remainingQty) nextErrors.quantity = `Quantity (${qty}) exceeds remaining (${remainingQty}).`;
+    if (!form.godown_id) nextErrors.godown_id = 'Please select a godown.';
+    if (!form.dispatch_date) nextErrors.dispatch_date = 'Please select a dispatch date.';
+    if (!unitPrice || Number(unitPrice) <= 0) nextErrors.unitPrice = 'Enter a valid unit price.';
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
+      return;
+    }
+    setErrors({});
 
     setIsSaving(true);
     try {
@@ -303,14 +314,14 @@ const PlanDispatchModal = ({ isOpen, onClose, item, godowns, user, onSave }) => 
                     step="0.01"
                     min="0"
                     placeholder="0.00"
-                    className="w-36 h-8 text-sm font-semibold"
+                    className={`w-36 h-8 text-sm font-semibold ${errorInputClass(errors.unitPrice)}`}
                     value={unitPrice}
-                    onChange={e => setUnitPrice(e.target.value)}
+                    onChange={e => { setUnitPrice(e.target.value); setErrors(p => ({ ...p, unitPrice: undefined })); }}
                   />
                   {item.unit_price && Number(unitPrice) !== Number(item.unit_price) && (
                     <button
                       type="button"
-                      onClick={() => setUnitPrice(String(item.unit_price))}
+                      onClick={() => { setUnitPrice(String(item.unit_price)); setErrors(p => ({ ...p, unitPrice: undefined })); }}
                       className="text-[11px] text-primary hover:underline shrink-0"
                     >
                       Reset to ₹{Number(item.unit_price).toLocaleString('en-IN')}
@@ -322,6 +333,7 @@ const PlanDispatchModal = ({ isOpen, onClose, item, godowns, user, onSave }) => 
                     </span>
                   )}
                 </div>
+                <FieldError message={errors.unitPrice} />
               </div>
 
               {/* Plan form */}
@@ -382,16 +394,19 @@ const PlanDispatchModal = ({ isOpen, onClose, item, godowns, user, onSave }) => 
                         min="1"
                         max={remainingQty}
                         placeholder={`1 – ${remainingQty}`}
+                        className={errorInputClass(errors.quantity)}
                         value={form.quantity}
                         onChange={e => {
                           const val = sanitizeQtyInput(e.target.value);
                           if (val && Number(val) > maxAllowed) {
-                            toast.error(`Cannot exceed remaining order qty (${remainingQty}).`);
+                            setErrors(p => ({ ...p, quantity: `Cannot exceed remaining order qty (${remainingQty}).` }));
                             return;
                           }
+                          setErrors(p => ({ ...p, quantity: undefined }));
                           setForm(f => ({ ...f, quantity: val }));
                         }}
                       />
+                      <FieldError message={errors.quantity} />
                     </div>
 
 
@@ -403,10 +418,12 @@ const PlanDispatchModal = ({ isOpen, onClose, item, godowns, user, onSave }) => 
                       </label>
                       <DatePicker
                         value={form.dispatch_date}
-                        onChange={e => setForm(f => ({ ...f, dispatch_date: e.target.value }))}
+                        onChange={e => { setForm(f => ({ ...f, dispatch_date: e.target.value })); setErrors(p => ({ ...p, dispatch_date: undefined })); }}
                         name="dispatch_date"
                         placeholder="Select date..."
+                        className={errorInputClass(errors.dispatch_date)}
                       />
+                      <FieldError message={errors.dispatch_date} />
                     </div>
 
                     {/* Godown */}
@@ -416,13 +433,14 @@ const PlanDispatchModal = ({ isOpen, onClose, item, godowns, user, onSave }) => 
                       </label>
                       <Dropdown
                         value={form.godown_id}
-                        onValueChange={v => setForm(f => ({ ...f, godown_id: v }))}
+                        onValueChange={v => { setForm(f => ({ ...f, godown_id: v })); setErrors(p => ({ ...p, godown_id: undefined })); }}
                         options={activeGodowns}
                         placeholder="Select godown..."
                         searchPlaceholder="Search godowns..."
                         align="start"
+                        className={errorInputClass(errors.godown_id)}
                       />
-
+                      <FieldError message={errors.godown_id} />
                     </div>
                   </div>
                 )}

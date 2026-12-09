@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter } from '@/components/ui/modal';
 import { Button } from '@/components/ui/button';
 import { DatePicker } from '@/components/ui/date-picker';
+import { FieldError, errorInputClass } from '@/components/ui/field-error';
 import { bulkAddProductionStock } from '../../../services/stockService';
 import { sanitizeQtyInput, roundQty, formatQty } from '@/lib/qty';
 
@@ -24,8 +25,10 @@ const RecordProductionModal = ({
   const [txnDate, setTxnDate] = useState(getTodayLocal());
   const [rows, setRows] = useState([]);
   const [submitting, setSubmitting] = useState(false);
+  const [errors, setErrors] = useState({ rowErrors: {} });
 
   useEffect(() => {
+    setErrors({ rowErrors: {} });
     if (!isOpen) return;
     setTxnDate(getTodayLocal());
     const fallbackGodown =
@@ -57,32 +60,37 @@ const RecordProductionModal = ({
 
   const applyGodownToAll = (godownId) => {
     setRows(prev => prev.map(r => ({ ...r, godownId })));
+    setErrors(prev => {
+      const nextRows = {};
+      Object.entries(prev.rowErrors || {}).forEach(([k, v]) => {
+        if (v.qty) nextRows[k] = { qty: v.qty };
+      });
+      return { ...prev, rowErrors: nextRows };
+    });
   };
 
   const handleSubmit = async () => {
-    if (!txnDate) {
-      toast.error('Select a production date.');
-      return;
-    }
-    if (txnDate > getTodayLocal()) {
-      toast.error('Production date cannot be in the future.');
-      return;
-    }
+    const nextErrors = { rowErrors: {} };
+    if (!txnDate) nextErrors.txnDate = 'Select a production date.';
+    else if (txnDate > getTodayLocal()) nextErrors.txnDate = 'Production date cannot be in the future.';
+
     const selected = rows.filter(r => r.checked);
     if (selected.length === 0) {
-      toast.error('Select at least one product to record.');
+      nextErrors.selection = 'Select at least one product to record.';
+    } else {
+      selected.forEach(r => {
+        const rowErr = {};
+        if (!r.godownId) rowErr.godownId = 'Select a godown.';
+        if (!r.qty || Number(r.qty) <= 0) rowErr.qty = 'Enter a valid quantity.';
+        if (Object.keys(rowErr).length > 0) nextErrors.rowErrors[r.productId] = rowErr;
+      });
+    }
+
+    if (nextErrors.txnDate || nextErrors.selection || Object.keys(nextErrors.rowErrors).length > 0) {
+      setErrors(nextErrors);
       return;
     }
-    const missingGodown = selected.find(r => !r.godownId);
-    if (missingGodown) {
-      toast.error(`Select a destination godown for ${missingGodown.productName}.`);
-      return;
-    }
-    const invalidQty = selected.find(r => !r.qty || Number(r.qty) <= 0);
-    if (invalidQty) {
-      toast.error(`Enter a valid quantity for ${invalidQty.productName}.`);
-      return;
-    }
+    setErrors({ rowErrors: {} });
 
     setSubmitting(true);
     try {
@@ -130,10 +138,11 @@ const RecordProductionModal = ({
               </label>
               <DatePicker
                 value={txnDate}
-                onChange={(e) => setTxnDate(e.target.value)}
+                onChange={(e) => { setTxnDate(e.target.value); setErrors(p => ({ ...p, txnDate: undefined })); }}
                 calendarProps={{ disabled: { after: new Date() } }}
-                className="h-9 text-xs bg-white"
+                className={`h-9 text-xs bg-white ${errorInputClass(errors.txnDate)}`}
               />
+              <FieldError message={errors.txnDate} />
             </div>
             <div>
               <label className="text-[11px] font-semibold text-slate-600 uppercase tracking-wide flex items-center gap-1 mb-1">
@@ -176,13 +185,18 @@ const RecordProductionModal = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {rows.map((r, idx) => (
+                  {rows.map((r, idx) => {
+                    const rowErr = errors.rowErrors?.[r.productId] || {};
+                    return (
                     <tr key={r.productId} className={r.checked ? 'bg-white' : 'bg-slate-50/50 opacity-60'}>
                       <td className="px-3 py-2">
                         <input
                           type="checkbox"
                           checked={r.checked}
-                          onChange={(e) => setRows(prev => prev.map((row, i) => i === idx ? { ...row, checked: e.target.checked } : row))}
+                          onChange={(e) => {
+                            setRows(prev => prev.map((row, i) => i === idx ? { ...row, checked: e.target.checked } : row));
+                            setErrors(p => ({ ...p, selection: undefined }));
+                          }}
                           className="rounded border-slate-300"
                         />
                       </td>
@@ -193,34 +207,44 @@ const RecordProductionModal = ({
                       <td className="px-3 py-2 text-right tabular-nums text-rose-600 font-semibold">
                         {formatQty(r.minProductionQty)} {r.unit}
                       </td>
-                      <td className="px-3 py-2">
+                      <td className="px-3 py-2 align-top">
                         <select
                           disabled={!r.checked}
                           value={r.godownId}
-                          onChange={(e) => setRows(prev => prev.map((row, i) => i === idx ? { ...row, godownId: e.target.value } : row))}
-                          className="w-full h-8 px-2 text-xs rounded-md border border-slate-200 bg-white text-slate-700"
+                          onChange={(e) => {
+                            setRows(prev => prev.map((row, i) => i === idx ? { ...row, godownId: e.target.value } : row));
+                            setErrors(p => ({ ...p, rowErrors: { ...p.rowErrors, [r.productId]: { ...p.rowErrors?.[r.productId], godownId: undefined } } }));
+                          }}
+                          className={`w-full h-8 px-2 text-xs rounded-md border border-slate-200 bg-white text-slate-700 ${errorInputClass(rowErr.godownId)}`}
                         >
                           <option value="">Select Godown...</option>
                           {ownGodowns.map(g => (
                             <option key={g.godown_id} value={g.godown_id}>{g.name}</option>
                           ))}
                         </select>
+                        <FieldError message={rowErr.godownId} />
                       </td>
-                      <td className="px-3 py-2 text-right">
+                      <td className="px-3 py-2 text-right align-top">
                         <input
                           disabled={!r.checked}
                           inputMode="decimal"
                           value={r.qty}
-                          onChange={(e) => setRows(prev => prev.map((row, i) => i === idx ? { ...row, qty: sanitizeQtyInput(e.target.value) } : row))}
-                          className="w-full h-8 px-2 text-right tabular-nums rounded-md border border-slate-200 font-semibold text-emerald-700 focus:outline-none focus:ring-2 focus:ring-primary/30"
+                          onChange={(e) => {
+                            setRows(prev => prev.map((row, i) => i === idx ? { ...row, qty: sanitizeQtyInput(e.target.value) } : row));
+                            setErrors(p => ({ ...p, rowErrors: { ...p.rowErrors, [r.productId]: { ...p.rowErrors?.[r.productId], qty: undefined } } }));
+                          }}
+                          className={`w-full h-8 px-2 text-right tabular-nums rounded-md border border-slate-200 font-semibold text-emerald-700 focus:outline-none focus:ring-2 focus:ring-primary/30 ${errorInputClass(rowErr.qty)}`}
                         />
+                        <FieldError message={rowErr.qty} />
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           )}
+          <FieldError message={errors.selection} />
         </ModalBody>
 
         <ModalFooter>

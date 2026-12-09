@@ -53,9 +53,20 @@ const GodownTable = ({ godowns, totalItems, loading, onToggle, onEdit, searchTer
             <span className="text-[10px] sm:text-xs bg-slate-100 text-slate-600 px-2 py-0.5 rounded">{g.godown_type || 'Own'}</span>
           </td>
           <td className="px-4 py-3 text-center">
-            <span className="text-[10px] sm:text-xs font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
-              {productCounts[g.godown_id] || 0} product{(productCounts[g.godown_id] || 0) === 1 ? '' : 's'}
-            </span>
+            {userCanEdit ? (
+              <button
+                type="button"
+                onClick={() => onEdit(g)}
+                className="text-[10px] sm:text-xs font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 hover:bg-primary/10 hover:text-primary transition-colors cursor-pointer"
+                title="View / Edit assigned products"
+              >
+                {productCounts[g.godown_id] || 0} product{(productCounts[g.godown_id] || 0) === 1 ? '' : 's'}
+              </button>
+            ) : (
+              <span className="text-[10px] sm:text-xs font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                {productCounts[g.godown_id] || 0} product{(productCounts[g.godown_id] || 0) === 1 ? '' : 's'}
+              </span>
+            )}
           </td>
           <td className="px-4 py-3 text-center">
             {g.is_active

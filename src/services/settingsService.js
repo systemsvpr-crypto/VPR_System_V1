@@ -72,3 +72,63 @@ export const checkUserIdExists = async (userId) => {
   if (error) throw error;
   return data;
 };
+
+// ---------- Departments ----------
+export const fetchDepartments = async () => {
+  const { data, error } = await supabase
+    .from('departments')
+    .select('*')
+    .order('name', { ascending: true });
+  if (error) throw error;
+  return data || [];
+};
+
+export const createDepartment = async ({ name, description }) => {
+  const { error } = await supabase
+    .from('departments')
+    .insert([{ name: name.trim(), description: description?.trim() || null }]);
+  if (error) throw error;
+};
+
+export const updateDepartment = async (id, { name, description, is_active }) => {
+  const { error } = await supabase
+    .from('departments')
+    .update({ name: name.trim(), description: description?.trim() || null, is_active })
+    .eq('id', id);
+  if (error) throw error;
+};
+
+export const deleteDepartment = async (id) => {
+  const { error } = await supabase.from('departments').delete().eq('id', id);
+  if (error) throw error;
+};
+
+// ---------- Designations ----------
+export const fetchDesignations = async () => {
+  const { data, error } = await supabase
+    .from('designations')
+    .select('*')
+    .order('name', { ascending: true });
+  if (error) throw error;
+  return data || [];
+};
+
+export const createDesignation = async ({ name, description }) => {
+  const { error } = await supabase
+    .from('designations')
+    .insert([{ name: name.trim(), description: description?.trim() || null }]);
+  if (error) throw error;
+};
+
+export const updateDesignation = async (id, { name, description, is_active }) => {
+  const { error } = await supabase
+    .from('designations')
+    .update({ name: name.trim(), description: description?.trim() || null, is_active })
+    .eq('id', id);
+  if (error) throw error;
+};
+
+export const deleteDesignation = async (id) => {
+  const { error } = await supabase.from('designations').delete().eq('id', id);
+  if (error) throw error;
+};

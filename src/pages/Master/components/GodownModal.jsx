@@ -12,6 +12,7 @@ import {
 } from '../../../services/masterService';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
+import { FieldError, errorInputClass } from '@/components/ui/field-error';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select';
 import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, ModalTitle } from '@/components/ui/modal';
 import { canEditOrDelete } from '../../../lib/permissions';
@@ -36,6 +37,7 @@ const GodownModal = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [filterTab, setFilterTab] = useState('all'); // 'all' | 'selected' | 'unassigned'
   const [submitting, setSubmitting] = useState(false);
+  const [errors, setErrors] = useState({});
 
   // Sync prop changes
   useEffect(() => {
@@ -76,7 +78,7 @@ const GodownModal = ({
     return () => { cancelled = true; };
   }, [isOpen, propProducts, propGodowns]);
 
-  // Map of godown_id -> godown_name and set of multi-product godown IDs (Darba, DP, Dusera, PP)
+  // Map of godown_id -> godown_name and set of multi-product godown IDs (Darba, DP, Dusera, PP Godown, PP FACTORY)
   const { godownMap, multiGodownIdSet } = useMemo(() => {
     const map = new Map();
     const multiSet = new Set();
@@ -117,6 +119,7 @@ const GodownModal = ({
   // Reset form inputs when modal opens or editingGodown changes
   useEffect(() => {
     if (isOpen) {
+      setErrors({});
       setName(editingGodown ? editingGodown.name || '' : '');
       setGodownType(editingGodown ? editingGodown.godown_type || 'Own' : 'Own');
       setSearchTerm('');
@@ -210,9 +213,10 @@ const GodownModal = ({
     }
     const trimmedName = name.trim();
     if (!trimmedName) {
-      toast.error('Godown name is required.');
+      setErrors({ name: 'Godown name is required.' });
       return;
     }
+    setErrors({});
 
     setSubmitting(true);
     try {
@@ -274,7 +278,7 @@ const GodownModal = ({
           </div>
         </ModalHeader>
 
-        <form onSubmit={handleSubmit} className="flex flex-col flex-1 overflow-hidden">
+        <form onSubmit={handleSubmit} noValidate className="flex flex-col flex-1 overflow-hidden">
           <ModalBody className="py-4 space-y-4 overflow-y-auto flex-1">
             {/* Top Form Fields */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -284,11 +288,12 @@ const GodownModal = ({
                 </label>
                 <Input
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => { setName(e.target.value); setErrors({}); }}
                   placeholder="e.g. Main Warehouse"
                   autoFocus
-                  className="h-9 text-sm"
+                  className={`h-9 text-sm ${errorInputClass(errors.name)}`}
                 />
+                <FieldError message={errors.name} />
               </div>
 
               {editingGodown && (

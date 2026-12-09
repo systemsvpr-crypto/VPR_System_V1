@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import { previewBulkDateShift, bulkShiftTransactionDates } from '../../../services/stockService';
 import { Button } from '@/components/ui/button';
 import { DatePicker } from '@/components/ui/date-picker';
+import { FieldError, errorInputClass } from '@/components/ui/field-error';
 import {
   Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, ModalTitle, ModalDescription,
 } from '@/components/ui/modal';
@@ -36,6 +37,7 @@ const BulkDateShiftModal = ({ isOpen, onClose, selectedTransactions, user, onSuc
   const [preview, setPreview] = useState(null);
   const [previewStatus, setPreviewStatus] = useState('idle'); // 'idle' | 'loading' | 'done' | 'error'
   const [previewError, setPreviewError] = useState('');
+  const [dateError, setDateError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const txnIds = useMemo(
@@ -49,6 +51,7 @@ const BulkDateShiftModal = ({ isOpen, onClose, selectedTransactions, user, onSuc
       setPreview(null);
       setPreviewStatus('idle');
       setPreviewError('');
+      setDateError('');
       setSubmitting(false);
     }
   }, [isOpen]);
@@ -94,13 +97,14 @@ const BulkDateShiftModal = ({ isOpen, onClose, selectedTransactions, user, onSuc
 
   const handleConfirm = async () => {
     if (!targetDate) {
-      toast.error('Please select a target date.');
+      setDateError('Please select a target date.');
       return;
     }
     if (targetDate > today) {
-      toast.error('Target date cannot be in the future.');
+      setDateError('Target date cannot be in the future.');
       return;
     }
+    setDateError('');
     if (!preview?.passed || preview.itemsToShift.length === 0) return;
 
     setSubmitting(true);
@@ -147,11 +151,12 @@ const BulkDateShiftModal = ({ isOpen, onClose, selectedTransactions, user, onSuc
               </label>
               <DatePicker
                 value={targetDate}
-                onChange={(e) => setTargetDate(e.target.value)}
+                onChange={(e) => { setTargetDate(e.target.value); setDateError(''); }}
                 placeholder="Select target date"
-                className="w-full h-10 bg-white"
+                className={`w-full h-10 bg-white ${errorInputClass(dateError)}`}
                 calendarProps={{ disabled: { after: new Date() } }}
               />
+              <FieldError message={dateError} />
             </div>
 
             <div className="sm:col-span-7 flex flex-wrap items-center gap-2">

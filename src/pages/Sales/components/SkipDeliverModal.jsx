@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Dropdown } from '@/components/ui/dropdown';
 import { DatePicker } from '@/components/ui/date-picker';
+import { FieldError, errorInputClass } from '@/components/ui/field-error';
 import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter } from '@/components/ui/modal';
 import { getStockBalance } from '../../../services/stockService';
 import { sanitizeQtyInput } from '@/lib/qty';
@@ -62,6 +63,7 @@ const SkipDeliverModal = ({ isOpen, onClose, item, customers, products, godowns,
   const [isSaving, setIsSaving] = useState(false);
   const [godownStockMap, setGodownStockMap] = useState({});
   const [godownStockLoading, setGodownStockLoading] = useState(false);
+  const [errors, setErrors] = useState({});
 
   const orderedQty = Number(item?.quantity || 0);
   const cancelledQty = Number(item?.cancelled_quantity || 0);
@@ -96,6 +98,7 @@ const SkipDeliverModal = ({ isOpen, onClose, item, customers, products, godowns,
 
   /* ── reset form when modal opens ─────────────────────────- */
   useEffect(() => {
+    setErrors({});
     if (isOpen && item) {
       setForm({
         quantity: '',
@@ -134,16 +137,21 @@ const SkipDeliverModal = ({ isOpen, onClose, item, customers, products, godowns,
   /* ── save ───────────────────────────────────────────────── */
   const handleSave = async () => {
     const qty = Number(form.quantity);
-    if (!qty || qty <= 0) { toast.error('Enter a valid dispatch quantity.'); return; }
-    if (qty > remaining) { toast.error(`Quantity (${qty}) exceeds remaining (${remaining}).`); return; }
-    if (!form.godown_id) { toast.error('Please select a godown.'); return; }
-    if (!form.dispatch_date) { toast.error('Please select a dispatch date.'); return; }
+    const nextErrors = {};
+    if (!qty || qty <= 0) nextErrors.quantity = 'Enter a valid dispatch quantity.';
+    else if (qty > remaining) nextErrors.quantity = `Quantity (${qty}) exceeds remaining (${remaining}).`;
+    if (!form.godown_id) nextErrors.godown_id = 'Please select a godown.';
+    if (!form.dispatch_date) nextErrors.dispatch_date = 'Please select a dispatch date.';
 
     const selectedGodownStock = form.godown_id ? godownStockMap[form.godown_id] : null;
-    if (selectedGodownStock !== null && selectedGodownStock !== undefined && Number(form.quantity) > selectedGodownStock && !selectedProduct?.allow_negative_stock) {
-      toast.error(`Insufficient stock at ${godowns.find(g => g.godown_id === form.godown_id)?.name || 'selected godown'}. Available: ${selectedGodownStock}. Enable negative stock for "${selectedProduct?.name}" in Master > Products to proceed.`);
+    if (form.godown_id && selectedGodownStock !== null && selectedGodownStock !== undefined && qty > selectedGodownStock && !selectedProduct?.allow_negative_stock) {
+      nextErrors.godown_id = `Insufficient stock at ${godowns.find(g => g.godown_id === form.godown_id)?.name || 'selected godown'} (Available: ${selectedGodownStock}).`;
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
       return;
     }
+    setErrors({});
 
     setIsSaving(true);
     try {
@@ -309,11 +317,13 @@ const SkipDeliverModal = ({ isOpen, onClose, item, customers, products, godowns,
                       </label>
                       <Input type="number" step="0.01" min="1" max={remaining}
                         placeholder={`1 – ${remaining}`}
-                        className="h-7 text-xs"
+                        className={`h-7 text-xs ${errorInputClass(errors.quantity)}`}
                         value={form.quantity}
-                        onChange={e => setForm(f => ({ ...f, quantity: sanitizeQtyInput(e.target.value) }))} />
-                      {form.quantity && Number(form.quantity) > remaining && (
-                        <p className="text-xs text-red-500 mt-1">Exceeds remaining ({remaining})</p>
+                        onChange={e => { setForm(f => ({ ...f, quantity: sanitizeQtyInput(e.target.value) })); setErrors(p => ({ ...p, quantity: undefined })); }} />
+                      {form.quantity && Number(form.quantity) > remaining ? (
+                        <FieldError message={`Exceeds remaining (${remaining})`} />
+                      ) : (
+                        <FieldError message={errors.quantity} />
                       )}
                     </div>
                     <div>
@@ -321,18 +331,21 @@ const SkipDeliverModal = ({ isOpen, onClose, item, customers, products, godowns,
                         Dispatch Date <span className="text-red-500">*</span>
                       </label>
                       <DatePicker value={form.dispatch_date}
-                        onChange={e => setForm(f => ({ ...f, dispatch_date: e.target.value }))}
-                        name="dispatch_date" placeholder="Select date..." />
+                        onChange={e => { setForm(f => ({ ...f, dispatch_date: e.target.value })); setErrors(p => ({ ...p, dispatch_date: undefined })); }}
+                        name="dispatch_date" placeholder="Select date..."
+                        className={errorInputClass(errors.dispatch_date)} />
+                      <FieldError message={errors.dispatch_date} />
                     </div>
                     <div className="sm:col-span-2">
                       <label className="block text-xs font-medium text-slate-600 mb-1">
                         Dispatch Godown <span className="text-red-500">*</span>
                       </label>
                       <Dropdown value={form.godown_id}
-                        onValueChange={v => setForm(f => ({ ...f, godown_id: v }))}
+                        onValueChange={v => { setForm(f => ({ ...f, godown_id: v })); setErrors(p => ({ ...p, godown_id: undefined })); }}
                         options={activeGodownOptions}
                         placeholder="Select godown..." searchPlaceholder="Search godowns..."
                         align="start"
+                        className={errorInputClass(errors.godown_id)}
                         renderOption={(opt) => (
                           <span className="flex items-center justify-between w-full gap-3">
                             <span className="truncate">{opt.label}</span>
@@ -362,6 +375,7 @@ const SkipDeliverModal = ({ isOpen, onClose, item, customers, products, godowns,
                           );
                         })()}
                       </Dropdown>
+                      <FieldError message={errors.godown_id} />
                     </div>
                   </div>
                 )}

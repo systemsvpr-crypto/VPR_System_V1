@@ -78,7 +78,7 @@ const TransactionTable = ({
   };
   const { user } = useAuthStore();
   const userCanEdit = canEditOrDelete(user);
-  const showSelection = userCanEdit && typeof onToggleSelect === 'function';
+  const showSelection = typeof onToggleSelect === 'function';
 
   const editableVisible = transactions.filter((t) => canEdit(t.txn_type));
   const selectedVisibleCount = editableVisible.filter((t) => selectedIds.has(t.txn_id)).length;
@@ -145,7 +145,7 @@ const TransactionTable = ({
           { label: 'Lift/Dispatch #', className: 'text-center' },
           { label: 'Qty', className: 'text-center' },
           { label: balanceScope === 'godown' ? 'Balance (Godown)' : 'Balance', className: 'text-center' },
-          ...(userCanEdit ? [{ label: 'Actions', className: 'text-center w-20' }] : [])
+          { label: 'Actions', className: 'text-center w-20' }
         ]}
         data={transactions}
         renderRow={(t) => {
@@ -203,10 +203,10 @@ const TransactionTable = ({
               title={balanceScope === 'godown' ? 'Stock in this godown after this transaction' : 'Total stock of this product (all godowns) after this transaction'}>
               {getBalance(t) == null ? '—' : formatQty(getBalance(t))}
             </td>
-            {userCanEdit && (
             <td className="px-4 py-3 text-center">
               {editable ? (
                 <div className="flex items-center justify-center gap-1">
+                  {userCanEdit && (
                   <button
                     type="button"
                     onClick={() => onEdit(t)}
@@ -215,6 +215,7 @@ const TransactionTable = ({
                   >
                     <Pencil size={15} />
                   </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onDelete(t)}
@@ -228,7 +229,6 @@ const TransactionTable = ({
                 <span className="text-slate-300 text-xs">—</span>
               )}
             </td>
-            )}
           </tr>
           );
         }}
@@ -275,9 +275,9 @@ const TransactionTable = ({
                 t.txn_type === 'PURCHASE_IN' ? 'bg-teal-50 text-teal-700' :
                 'bg-slate-50 text-slate-600'
               }`}>{t.txn_type === 'IN_FACTORY' ? 'GODOWN IN' : t.txn_type.replace(/_/g, ' ')}</span>
-              {userCanEdit && editable && (
+              {editable && (
                 <div className="flex items-center gap-2">
-                  <button onClick={() => onEdit(t)} className="p-1 rounded hover:bg-slate-100 text-slate-400"><Pencil size={13} /></button>
+                  {userCanEdit && <button onClick={() => onEdit(t)} className="p-1 rounded hover:bg-slate-100 text-slate-400"><Pencil size={13} /></button>}
                   <button onClick={() => onDelete(t)} className="p-1 rounded hover:bg-red-50 text-slate-400 hover:text-red-600" title="Delete transaction"><Trash2 size={13} /></button>
                 </div>
               )}

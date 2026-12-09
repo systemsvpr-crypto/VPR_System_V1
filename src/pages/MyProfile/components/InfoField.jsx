@@ -5,11 +5,12 @@ import {
 } from '@/components/ui/Select';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { FieldError, errorInputClass } from '@/components/ui/field-error';
 
 const InfoField = ({
   label, icon: Icon, name, value, onChange,
   type = "text", required = false, disabled = false,
-  isEditing = true, options = null, placeholder = null
+  isEditing = true, options = null, placeholder = null, error = null
 }) => {
   const [showPassword, setShowPassword] = useState(false);
 
@@ -64,7 +65,7 @@ const InfoField = ({
             <Input type={type === 'password' ? (showPassword ? 'text' : 'password') : type}
               name={name} value={value || ''}
               onChange={(e) => { if (type === 'password' && !showPassword) setShowPassword(true); onChange(e); }}
-              className="w-full pl-10 pr-10 h-10"
+              className={`w-full pl-10 pr-10 h-10 ${errorInputClass(error)}`}
               placeholder={placeholder || `Enter ${label}`} />
             {type === 'password' && (
               <button type="button" onClick={() => setShowPassword(!showPassword)}
@@ -75,6 +76,7 @@ const InfoField = ({
           </>
         )}
       </div>
+      <FieldError message={error} />
     </div>
   );
 };

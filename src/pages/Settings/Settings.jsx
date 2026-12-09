@@ -8,6 +8,15 @@ import { Button } from '@/components/ui/button';
 import { TabSwitcher } from '@/components/StandardButtons';
 import UserModal from './components/UserModal';
 import { UserRow, MobileUserCard } from './components/UserTable';
+import MasterListManager from './components/MasterListManager';
+import { Building2, BadgeCheck } from 'lucide-react';
+import {
+  fetchDepartments, createDepartment, updateDepartment, deleteDepartment,
+  fetchDesignations, createDesignation, updateDesignation, deleteDesignation,
+} from '../../services/settingsService';
+
+const DEPARTMENT_API = { fetch: fetchDepartments, create: createDepartment, update: updateDepartment, remove: deleteDepartment };
+const DESIGNATION_API = { fetch: fetchDesignations, create: createDesignation, update: updateDesignation, remove: deleteDesignation };
 import PageAccessManager from './components/PageAccessManager';
 import DataTable from '@/components/DataTable';
 import useAuthStore from '../../store/authStore';
@@ -17,6 +26,8 @@ import { resolvePageSize } from '@/lib/pagination';
 const SETTINGS_TABS = [
   { id: 'users', label: 'User Management' },
   { id: 'page-access', label: 'Page Access Management' },
+  { id: 'departments', label: 'Departments' },
+  { id: 'designations', label: 'Designations' },
 ];
 
 const Settings = () => {
@@ -191,6 +202,10 @@ const Settings = () => {
             />
           )}
         </div>
+      ) : activeTab === 'departments' ? (
+        <MasterListManager key="department" noun="Department" icon={Building2} api={DEPARTMENT_API} />
+      ) : activeTab === 'designations' ? (
+        <MasterListManager key="designation" noun="Designation" icon={BadgeCheck} api={DESIGNATION_API} />
       ) : (
         <PageAccessManager
           initialSelectedUserId={accessTargetUserId}

@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Dropdown } from "@/components/ui/dropdown";
 import { Textarea } from "@/components/ui/textarea";
+import { FieldError, errorInputClass } from "@/components/ui/field-error";
 import {
   Modal,
   ModalContent,
@@ -143,6 +144,7 @@ const ReceiveModal = ({
   const [deliveryHistory, setDeliveryHistory] = useState([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [editingLift, setEditingLift] = useState(null);
+  const [errors, setErrors] = useState({});
 
   const statusOptions = useMemo(() => {
     let options = [];
@@ -241,6 +243,7 @@ const ReceiveModal = ({
   };
 
   useEffect(() => {
+    setErrors({});
     if (isOpen && item) {
       setEditingLift(null);
       const defaultGodownId =
@@ -321,32 +324,26 @@ const ReceiveModal = ({
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    const nextErrors = {};
     if (!form.delivery_date) {
-      toast.error("Please select a lifting date.");
-      return;
+      nextErrors.delivery_date = "Please select a lifting date.";
+    } else {
+      const today = getTodayLocalString();
+      if (form.status === "Arrived" && form.delivery_date.slice(0, 10) > today) {
+        nextErrors.delivery_date = "Lifting date cannot be a future date when marking as Arrived.";
+      }
     }
-    if (!form.godown_id) {
-      toast.error("Please select a godown.");
-      return;
-    }
+    if (!form.godown_id) nextErrors.godown_id = "Please select a godown.";
     if (!form.received_quantity || Number(form.received_quantity) <= 0) {
-      toast.error("Please enter a valid received quantity.");
+      nextErrors.received_quantity = "Please enter a valid received quantity.";
+    } else if (exceedRemaining) {
+      nextErrors.received_quantity = `Quantity (${formQty}) exceeds allowed quantity (${maxAllowedQty}).`;
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
       return;
     }
-    if (exceedRemaining) {
-      toast.error(
-        `Quantity (${formQty}) exceeds allowed quantity (${maxAllowedQty}).`,
-      );
-      return;
-    }
-
-    const today = getTodayLocalString();
-    if (form.status === "Arrived" && form.delivery_date.slice(0, 10) > today) {
-      toast.error(
-        "Lifting date cannot be a future date when marking as Arrived.",
-      );
-      return;
-    }
+    setErrors({});
 
     setSubmitting(true);
     try {
@@ -525,22 +522,23 @@ const ReceiveModal = ({
                           min="1"
                           max={maxAllowedQty}
                           placeholder={`1 – ${maxAllowedQty}`}
-                          className="h-7 text-xs"
+                          className={`h-7 text-xs ${errorInputClass(errors.received_quantity || exceedRemaining)}`}
                           value={form.received_quantity}
-                          onChange={(e) =>
+                          onChange={(e) => {
                             setForm({
                               ...form,
                               received_quantity: e.target.value.replace(
                                 /\D/g,
                                 "",
                               ),
-                            })
-                          }
+                            });
+                            setErrors((p) => ({ ...p, received_quantity: undefined }));
+                          }}
                         />
-                        {exceedRemaining && (
-                          <p className="text-xs text-red-500 mt-1">
-                            Exceeds allowed quantity ({maxAllowedQty})
-                          </p>
+                        {exceedRemaining ? (
+                          <FieldError message={`Exceeds allowed quantity (${maxAllowedQty})`} />
+                        ) : (
+                          <FieldError message={errors.received_quantity} />
                         )}
                       </div>
                       <div>
@@ -549,14 +547,17 @@ const ReceiveModal = ({
                         </label>
                         <Dropdown
                           value={form.godown_id}
-                          onValueChange={(v) =>
-                            setForm({ ...form, godown_id: v })
-                          }
+                          onValueChange={(v) => {
+                            setForm({ ...form, godown_id: v });
+                            setErrors((p) => ({ ...p, godown_id: undefined }));
+                          }}
                           options={godownOptions}
                           placeholder="Select godown..."
                           searchPlaceholder="Search godowns..."
                           align="start"
+                          className={errorInputClass(errors.godown_id)}
                         />
+                        <FieldError message={errors.godown_id} />
                       </div>
 
                       <div className="sm:col-span-2">
@@ -567,21 +568,23 @@ const ReceiveModal = ({
                           name="delivery_date"
                           placeholder="Select date"
                           value={form.delivery_date}
-                          onChange={(val) =>
+                          onChange={(val) => {
                             setForm({
                               ...form,
                               delivery_date: val.target
                                 ? val.target.value
                                 : val,
-                            })
-                          }
-                          required
+                            });
+                            setErrors((p) => ({ ...p, delivery_date: undefined }));
+                          }}
+                          className={errorInputClass(errors.delivery_date)}
                           calendarProps={
                             form.status === "Arrived"
                               ? { disabled: { after: getEndOfToday() } }
                               : undefined
                           }
                         />
+                        <FieldError message={errors.delivery_date} />
                       </div>
                       <div className="sm:col-span-2">
                         <label className="block text-xs font-medium text-slate-600 mb-1">

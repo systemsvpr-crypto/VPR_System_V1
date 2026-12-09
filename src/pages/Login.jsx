@@ -5,6 +5,7 @@ import toast from 'react-hot-toast';
 import useAuthStore from '../store/authStore';
 import { loginUser } from '../services/authService';
 import { PAGES, USER_ROLES } from '../constants';
+import { FieldError, errorInputClass } from '@/components/ui/field-error';
 import vprLogo from '../../assets/vpr_logo.png';
 
 
@@ -13,6 +14,7 @@ const Login = () => {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [errors, setErrors] = useState({});
   const login = useAuthStore((state) => state.login);
   const navigate = useNavigate();
 
@@ -23,6 +25,14 @@ const Login = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    const nextErrors = {};
+    if (!username.trim()) nextErrors.username = 'Username is required.';
+    if (!password) nextErrors.password = 'Password is required.';
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
+      return;
+    }
+    setErrors({});
     setSubmitting(true);
 
     try {
@@ -42,7 +52,11 @@ const Login = () => {
 
       login(userForStore);
 
-      navigate(`/${PAGES[0].id}`, { replace: true });
+      // Regular (USER role) accounts land on their own checklist tasks first;
+      // the checklist index route then opens the Task page for them.
+      const isPlainUser = String(userForStore.role || '').toUpperCase() === 'USER';
+      const hasChecklist = Array.isArray(userForStore.page_access) && userForStore.page_access.includes('checklist');
+      navigate(isPlainUser && hasChecklist ? '/checklist' : `/${PAGES[0].id}`, { replace: true });
 
     } catch (err) {
       console.error('Login exception:', err);
@@ -94,16 +108,16 @@ const Login = () => {
               <p className="text-sm text-slate-500">Please enter your details to sign in.</p>
             </div>
 
-            <form className="space-y-6" onSubmit={handleSubmit}>
+            <form className="space-y-6" onSubmit={handleSubmit} noValidate>
               <InputField
                 id="username" label="Username" type="text"
-                value={username} onChange={e => setUsername(e.target.value)}
-                icon={User} placeholder="Enter your username"
+                value={username} onChange={e => { setUsername(e.target.value); setErrors(p => ({ ...p, username: undefined })); }}
+                icon={User} placeholder="Enter your username" error={errors.username}
               />
               <InputField
                 id="password" label="Password" type={showPassword ? "text" : "password"}
-                value={password} onChange={e => setPassword(e.target.value)}
-                icon={Lock} placeholder="••••••••"
+                value={password} onChange={e => { setPassword(e.target.value); setErrors(p => ({ ...p, password: undefined })); }}
+                icon={Lock} placeholder="••••••••" error={errors.password}
                 rightIcon={showPassword ? EyeOff : Eye}
                 onRightIconClick={() => setShowPassword(!showPassword)}
               />
@@ -151,7 +165,7 @@ const Login = () => {
   );
 };
 
-const InputField = ({ id, label, type, value, onChange, icon: Icon, placeholder, rightIcon: RightIcon, onRightIconClick }) => (
+const InputField = ({ id, label, type, value, onChange, icon: Icon, placeholder, rightIcon: RightIcon, onRightIconClick, error }) => (
   <div className="space-y-2">
     <label htmlFor={id} className="block text-sm font-medium text-slate-700">{label}</label>
     <div className="relative group">
@@ -162,10 +176,9 @@ const InputField = ({ id, label, type, value, onChange, icon: Icon, placeholder,
         id={id}
         name={id}
         type={type}
-        required
         value={value}
         onChange={onChange}
-        className={`block w-full pl-10 ${RightIcon ? 'pr-10' : 'pr-3'} py-3 border border-slate-200 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all text-sm bg-slate-50/50 focus:bg-white`}
+        className={`block w-full pl-10 ${RightIcon ? 'pr-10' : 'pr-3'} py-3 border border-slate-200 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all text-sm bg-slate-50/50 focus:bg-white ${errorInputClass(error)}`}
         placeholder={placeholder}
       />
       {RightIcon && (
@@ -178,6 +191,7 @@ const InputField = ({ id, label, type, value, onChange, icon: Icon, placeholder,
         </button>
       )}
     </div>
+    <FieldError message={error} />
   </div>
 );
 

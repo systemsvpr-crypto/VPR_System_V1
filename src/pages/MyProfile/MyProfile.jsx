@@ -21,6 +21,7 @@ const MyProfile = () => {
   const [uploading, setUploading] = useState(false);
   const [profileData, setProfileData] = useState(null);
   const [formData, setFormData] = useState({});
+  const [errors, setErrors] = useState({});
 
   useEffect(() => { fetchUserData(); }, []);
 
@@ -47,6 +48,7 @@ const MyProfile = () => {
     let newValue = value;
     if (name === 'phone_number') newValue = value.replace(/[^0-9]/g, '').slice(0, 10);
     setFormData(prev => ({ ...prev, [name]: newValue }));
+    if (errors[name]) setErrors(prev => ({ ...prev, [name]: undefined }));
   };
 
   const handleImageUpload = async (e) => {
@@ -74,9 +76,15 @@ const MyProfile = () => {
   };
 
   const handleSave = async () => {
-    if (formData.username && /\s/.test(formData.username.trim())) return toast.error('Username cannot contain spaces');
-    if (formData.phone_number && formData.phone_number.length !== 10) return toast.error('Phone number must be exactly 10 digits');
-    if (!formData.full_name?.trim()) return toast.error('Full Name is required');
+    const nextErrors = {};
+    if (formData.username && /\s/.test(formData.username.trim())) nextErrors.username = 'Username cannot contain spaces';
+    if (formData.phone_number && formData.phone_number.length !== 10) nextErrors.phone_number = 'Phone number must be exactly 10 digits';
+    if (!formData.full_name?.trim()) nextErrors.full_name = 'Full Name is required';
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
+      return;
+    }
+    setErrors({});
     try {
       setSaving(true);
       const { created_at, updated_at, user_id, password, ...updates } = formData;
@@ -124,7 +132,7 @@ const MyProfile = () => {
         <div className="flex items-center gap-3">
           {isEditing ? (
             <>
-              <Button variant="outline" onClick={() => { setIsEditing(false); setFormData({ ...profileData, password: '' }); }}
+              <Button variant="outline" onClick={() => { setIsEditing(false); setFormData({ ...profileData, password: '' }); setErrors({}); }}
                 className="px-4 text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 shadow-sm font-medium">Cancel</Button>
               <Button onClick={handleSave} disabled={saving}
                 className="gap-2 px-5 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 shadow-sm font-medium">
@@ -191,9 +199,9 @@ const MyProfile = () => {
         <div className="lg:col-span-8 space-y-6">
           <SectionCard title="Personal Information" icon={User}>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <InfoField label="Full Name" name="full_name" value={formData.full_name} onChange={handleInputChange} icon={User} isEditing={isEditing} required />
+              <InfoField label="Full Name" name="full_name" value={formData.full_name} onChange={handleInputChange} icon={User} isEditing={isEditing} required error={errors.full_name} />
               <InfoField label="Designation" name="designation" value={formData.designation} onChange={handleInputChange} icon={Briefcase} isEditing={isEditing} />
-              <InfoField label="Username" value={formData.username} icon={User} disabled />
+              <InfoField label="Username" value={formData.username} icon={User} disabled error={errors.username} />
               {isEditing && (
                 <InfoField label="Password" name="password" type="password" value={formData.password} onChange={handleInputChange} icon={Lock} isEditing={isEditing} placeholder="Enter to change password" />
               )}
@@ -222,7 +230,7 @@ const MyProfile = () => {
           <SectionCard title="Contact Information" icon={Phone}>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <InfoField label="Email Address" name="email" value={formData.email} onChange={handleInputChange} icon={Mail} isEditing={isEditing} />
-              <InfoField label="Phone Number" name="phone_number" value={formData.phone_number} onChange={handleInputChange} icon={Phone} isEditing={isEditing} placeholder="10 digit number" />
+              <InfoField label="Phone Number" name="phone_number" value={formData.phone_number} onChange={handleInputChange} icon={Phone} isEditing={isEditing} placeholder="10 digit number" error={errors.phone_number} />
               <div className="md:col-span-2">
                 <InfoField label="Current Address" name="current_address" type="textarea" value={formData.current_address} onChange={handleInputChange} icon={MapPin} isEditing={isEditing} />
               </div>

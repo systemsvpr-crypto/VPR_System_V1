@@ -482,7 +482,7 @@ const Master = () => {
     }
     const ok = await confirm({
       title: 'Delete Product',
-      message: `Delete product "${product.name}"? This will also remove its stock transactions and godown/group links. This action cannot be undone.`,
+      message: `Delete product "${product.name}"? It will be removed from active products and unlinked from godown/group assignments, while all its stock transactions and purchase/sales history will remain preserved.`,
       variant: 'danger',
       confirmText: 'Delete',
       cancelText: 'Cancel',
@@ -528,7 +528,7 @@ const Master = () => {
     const count = selectedProductIds.size;
     const ok = await confirm({
       title: 'Delete Selected Products',
-      message: `Permanently delete ${count} selected product${count !== 1 ? 's' : ''}? This will also remove their stock transactions and godown/group links. Products used in purchase indents or sales orders will be skipped.\n\nThis action cannot be undone.`,
+      message: `Delete ${count} selected product${count !== 1 ? 's' : ''}? They will be removed from active products and unlinked from godown/group assignments, while all their stock transactions and purchase/sales history will remain preserved.`,
       variant: 'danger',
       confirmText: `Delete (${count})`,
       cancelText: 'Cancel',

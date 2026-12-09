@@ -4,16 +4,19 @@ import toast from 'react-hot-toast';
 import { createRank, updateRank } from '../../../services/rankService';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
+import { FieldError, errorInputClass } from '@/components/ui/field-error';
 import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, ModalTitle } from '@/components/ui/modal';
 
 const RankModal = ({ isOpen, onClose, onSuccess, editingRank }) => {
   const [rankName, setRankName] = useState('');
   const [isActive, setIsActive] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [errors, setErrors] = useState({});
 
   const isEditing = !!editingRank;
 
   useEffect(() => {
+    setErrors({});
     if (!isOpen) {
       setRankName('');
       setIsActive(true);
@@ -25,7 +28,11 @@ const RankModal = ({ isOpen, onClose, onSuccess, editingRank }) => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!rankName.trim()) { toast.error('Rank name is required.'); return; }
+    if (!rankName.trim()) {
+      setErrors({ rankName: 'Rank name is required.' });
+      return;
+    }
+    setErrors({});
     setSubmitting(true);
     try {
       if (isEditing) {
@@ -50,11 +57,18 @@ const RankModal = ({ isOpen, onClose, onSuccess, editingRank }) => {
             <h2 className="text-xl font-bold text-slate-800">{isEditing ? 'Edit Rank' : 'Add Rank'}</h2>
           </ModalTitle>
         </ModalHeader>
-        <form onSubmit={handleSubmit}>
+        <form onSubmit={handleSubmit} noValidate>
           <ModalBody>
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-1">Rank Name <span className="text-red-500">*</span></label>
-              <Input value={rankName} onChange={(e) => setRankName(e.target.value)} placeholder="Enter rank name" autoFocus />
+              <Input
+                value={rankName}
+                onChange={(e) => { setRankName(e.target.value); setErrors((p) => ({ ...p, rankName: undefined })); }}
+                placeholder="Enter rank name"
+                className={errorInputClass(errors.rankName)}
+                autoFocus
+              />
+              <FieldError message={errors.rankName} />
             </div>
             <div className="mt-4">
               <label className="block text-sm font-medium text-slate-700 mb-1">Status</label>

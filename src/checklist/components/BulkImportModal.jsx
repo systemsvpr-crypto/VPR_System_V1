@@ -16,9 +16,11 @@ import supabase from "../SupabaseClient";
 import { useDispatch } from "react-redux";
 import { assignTaskInTable } from "../redux/slice/assignTaskSlice";
 import { fetchUniqueGivenByDataApi } from "../redux/api/assignTaskApi";
+import { fetchDepartmentsOnlyApi } from "../redux/api/settingApi";
 import { sendTaskAssignmentNotification } from "../services/whatsappService";
 import { normalizePriority, PRIORITY_LEVELS } from "../utils/taskPriority";
 
+const TASK_TYPE_HEADER = "Task Type (D/W/M)";
 const PRIORITY_HEADER = "Priority (Urgent/High/Medium/Low)";
 
 const FREQUENCY_OPTIONS = [
@@ -89,22 +91,37 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
   const fetchValidationData = async () => {
     setLoadingDb(true);
     try {
-      // 1. Fetch Users
-      const { data: usersData } = await supabase
+      // 1. Fetch Users — same rules as the assign forms: everyone not inactive
+      const { data: allUsers } = await supabase
         .from("checklist_users")
-        .select("user_name, user_access, status, day_off")
-        .eq("status", "active");
+        .select("*");
+      const usersData = (allUsers || []).filter(
+        (u) =>
+          u.user_name && String(u.status || "").toLowerCase() !== "inactive",
+      );
 
-      // Extract departments from active user access
-      const uniqueDepts = [
-        ...new Set(
-          (usersData || [])
-            .map((u) => u.user_access)
-            .filter((dept) => dept && dept.trim() !== ""),
-        ),
-      ].sort();
+      // Departments = Settings master list + every department users work in
+      // (comma-separated lists are split, "department" preferred over user_access)
+      const deptSet = new Map();
+      const addDept = (d) => {
+        const v = String(d || "").trim();
+        if (v && !deptSet.has(v.toLowerCase())) deptSet.set(v.toLowerCase(), v);
+      };
+      // Same loader the Settings → Departments screen uses (paginated).
+      try {
+        const { names } = await fetchDepartmentsOnlyApi();
+        (names || []).forEach(addDept);
+      } catch (e) {
+        console.error("Bulk import: departments load failed", e);
+      }
+      usersData.forEach((u) =>
+        String(u.department || u.user_access || "")
+          .split(/[,;/|]/)
+          .forEach(addDept),
+      );
+      const uniqueDepts = [...deptSet.values()].sort();
 
-      setDbUsers(usersData || []);
+      setDbUsers(usersData);
       setDbDepartments(uniqueDepts);
 
       // 2. Fetch Assigners
@@ -147,63 +164,62 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
 
   // Download template logic
   const handleDownloadTemplate = () => {
+    // Sample rows must pass validation themselves: use a real active user
+    // together with a department that user actually works in.
+    const sampleUser = dbUsers[0];
+    const sampleDept =
+      String(sampleUser?.department || sampleUser?.user_access || "")
+        .split(",")
+        .map((d) => d.trim())
+        .filter(Boolean)[0] ||
+      dbDepartments[0] ||
+      "Sales";
+    const sampleDoer = sampleUser?.user_name || "Doer Name";
+    const sampleAssigner = localStorage.getItem("user-name") || dbAssigners[0] || "";
+    // Next Mon-Sat style working date example (tomorrow)
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const sampleDate = getLocalDateString(tomorrow);
+
+    const baseHeaders = ["Department", "Assign From", "Doer Name", "Task Description"];
+    const tailHeaders = [
+      "Planned Date (YYYY-MM-DD)",
+      "Time (HH:MM)",
+      "Duration (MIN)",
+      "Enable Reminders (Yes/No)",
+      "Require Attachment (Yes/No)",
+      PRIORITY_HEADER,
+    ];
     let headers = [];
     let dataRows = [];
 
     if (selectedModule === "checklist") {
-      headers = [
-        "Department",
-        "Assign From",
-        "Doer Name",
-        "Task Description",
-        "Frequency",
-        "Planned Date (YYYY-MM-DD)",
-        "Time (HH:MM)",
-        "Duration (MIN)",
-        "Enable Reminders (Yes/No)",
-        "Require Attachment (Yes/No)",
-        PRIORITY_HEADER,
+      headers = [...baseHeaders, "Frequency", ...tailHeaders, TASK_TYPE_HEADER];
+      const examples = [
+        ["Daily", "Daily dispatch info message to clients", "18:00", "30", "Yes", "No", "Medium", "D"],
+        ["Weekly", "Weekly party follow-up calls", "11:00", "60", "Yes", "No", "High", "W"],
+        ["Monthly", "Send ledger to parties", "15:00", "45", "No", "Yes", "Medium", "M"],
+        ["One Time (No Recurrence)", "One-off task example", "", "", "", "", "", ""],
       ];
-      // Generate one row per frequency option to show users all valid frequencies in the template
-      dataRows = FREQUENCY_OPTIONS.map((freq, idx) => [
-        dbDepartments[0] || "Sales",
-        dbAssigners[0] || "Admin",
-        dbUsers[0]?.user_name || "John Doe",
-        `Example task description ${idx + 1}`,
+      dataRows = examples.map(([freq, desc, time, dur, rem, att, pri, type], i) => [
+        sampleDept,
+        i === 3 ? "" : sampleAssigner, // blank = logged-in user
+        sampleDoer,
+        desc,
         freq,
-        new Date().toISOString().split("T")[0],
-        "18:00",
-        "30",
-        "Yes",
-        "No",
-        PRIORITY_LEVELS[idx % PRIORITY_LEVELS.length],
+        sampleDate,
+        time,
+        dur,
+        rem,
+        att,
+        pri,
+        type,
       ]);
     } else {
-      headers = [
-        "Department",
-        "Assign From",
-        "Doer Name",
-        "Task Description",
-        "Planned Date (YYYY-MM-DD)",
-        "Time (HH:MM)",
-        "Duration (MIN)",
-        "Enable Reminders (Yes/No)",
-        "Require Attachment (Yes/No)",
-        PRIORITY_HEADER,
-      ];
+      headers = [...baseHeaders, ...tailHeaders];
       dataRows = [
-        [
-          dbDepartments[0] || "Sales",
-          dbAssigners[0] || "Admin",
-          dbUsers[0]?.user_name || "John Doe",
-          "Submit weekly audit report",
-          new Date().toISOString().split("T")[0],
-          "10:00",
-          "60",
-          "Yes",
-          "Yes",
-          "High",
-        ],
+        [sampleDept, sampleAssigner, sampleDoer, "Submit weekly audit report", sampleDate, "10:00", "60", "Yes", "Yes", "High"],
+        [sampleDept, "", sampleDoer, "Task with only required fields", sampleDate, "", "", "", "", ""],
       ];
     }
 
@@ -340,30 +356,22 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
     }
 
     // Verify Headers using cleaned row keys
+    // Only these must exist; Assign From / Time / Duration / Reminders /
+    // Attachment / Priority are optional and fall back to defaults.
     const expectedHeaders =
       selectedModule === "checklist"
         ? [
             "Department",
-            "Assign From",
             "Doer Name",
             "Task Description",
             "Frequency",
             "Planned Date (YYYY-MM-DD)",
-            "Time (HH:MM)",
-            "Duration (MIN)",
-            "Enable Reminders (Yes/No)",
-            "Require Attachment (Yes/No)",
           ]
         : [
             "Department",
-            "Assign From",
             "Doer Name",
             "Task Description",
             "Planned Date (YYYY-MM-DD)",
-            "Time (HH:MM)",
-            "Duration (MIN)",
-            "Enable Reminders (Yes/No)",
-            "Require Attachment (Yes/No)",
           ];
 
     const actualHeaders = Object.keys(cleanedRows[0]);
@@ -441,13 +449,33 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
       const rowNum = idx + 2; // 1-based index + header row
 
       const department = row["Department"] || "";
-      const givenBy = row["Assign From"] || "";
+      // Blank "Assign From" defaults to the logged-in user
+      const givenBy =
+        row["Assign From"] || localStorage.getItem("user-name") || "";
       const doerName = row["Doer Name"] || "";
       const taskDescription = row["Task Description"] || "";
+      // Optional "Task Type (D/W/M)" column: Daily / Weekly / Monthly. It sets
+      // the recurrence when Frequency is blank or left as One Time.
+      const taskTypeRaw = (row[TASK_TYPE_HEADER] || "").trim().toLowerCase();
+      const typeFreq = { d: "Daily", w: "Weekly", m: "Monthly" }[taskTypeRaw];
+      const freqCell = row["Frequency"] || "";
+      const freqIsOneTime =
+        !freqCell || /^one[ -]time/i.test(freqCell.trim());
       const frequencyRaw =
         selectedModule === "checklist"
-          ? row["Frequency"] || ""
+          ? typeFreq && freqIsOneTime
+            ? typeFreq
+            : freqCell
           : "One Time (No Recurrence)";
+      if (
+        selectedModule === "checklist" &&
+        taskTypeRaw &&
+        !typeFreq
+      ) {
+        newErrors.push(
+          `Row ${rowNum}: Task Type "${row[TASK_TYPE_HEADER]}" is invalid. Use D (Daily), W (Weekly) or M (Monthly).`,
+        );
+      }
       const plannedDateRaw = row["Planned Date (YYYY-MM-DD)"] || "";
       const timeRaw = parseLocalTime(row["Time (HH:MM)"], "18:00");
       const durationRaw = row["Duration (MIN)"] || "";
@@ -479,7 +507,7 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
 
       // Validate Department
       const deptExists = dbDepartments.some(
-        (d) => d.toLowerCase() === department.toLowerCase(),
+        (d) => d.trim().toLowerCase() === department.trim().toLowerCase(),
       );
       if (department && !deptExists) {
         newErrors.push(
@@ -498,22 +526,46 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
       }
 
       // Validate Doer Name & Department match
-      const matchingUser = dbUsers.find(
-        (u) => u.user_name.toLowerCase() === doerName.toLowerCase(),
-      );
+      const norm = (v) => String(v || "").toLowerCase().replace(/\s+/g, " ").trim();
+      let matchingUser = dbUsers.find((u) => norm(u.user_name) === norm(doerName));
+      if (!matchingUser && doerName) {
+        // "Namita" for "Namita Sharma": accept only when exactly one user fits
+        const firstNameHits = dbUsers.filter(
+          (u) => norm(u.user_name).split(" ")[0] === norm(doerName),
+        );
+        if (firstNameHits.length === 1) matchingUser = firstNameHits[0];
+      }
       if (doerName) {
         if (!matchingUser) {
+          const needle = doerName.toLowerCase();
+          const similar = dbUsers
+            .filter((u) => {
+              const n = u.user_name.toLowerCase();
+              return n.includes(needle) || needle.includes(n.split(" ")[0]);
+            })
+            .map((u) => u.user_name)
+            .slice(0, 5);
           newErrors.push(
-            `Row ${rowNum}: Doer "${doerName}" does not exist as an active user.`,
+            `Row ${rowNum}: Doer "${doerName}" does not exist as an active user.` +
+              (similar.length ? ` Did you mean: ${similar.join(", ")}?` : ""),
           );
         } else {
-          // Check department access
-          const accessDepts = (matchingUser.user_access || "")
-            .split(",")
-            .map((d) => d.trim().toLowerCase());
-          if (department && !accessDepts.includes(department.toLowerCase())) {
+          // Check department access. A user with no department on file is
+          // not restricted; otherwise the department must be one of theirs.
+          const accessDepts = String(
+            matchingUser.department || matchingUser.user_access || "",
+          )
+            .split(/[,;/|]/)
+            .map((d) => d.trim().toLowerCase())
+            .filter(Boolean);
+          if (
+            department &&
+            accessDepts.length > 0 &&
+            !accessDepts.includes(department.trim().toLowerCase())
+          ) {
             newErrors.push(
-              `Row ${rowNum}: Doer "${doerName}" does not have access to department "${department}".`,
+              `Row ${rowNum}: Doer "${matchingUser.user_name}" does not have access to department "${department}". ` +
+                `Their departments: ${accessDepts.join(", ")}.`,
             );
           }
         }
@@ -625,6 +677,12 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
     }
 
     if (newErrors.length > 0) {
+      // Show what the system actually knows, so a mismatch is obvious.
+      newErrors.unshift(
+        `Valid departments in system: ${
+          dbDepartments.length ? dbDepartments.join(", ") : "none found"
+        }. Active users loaded: ${dbUsers.length}.`,
+      );
       setErrors(newErrors);
       setStep(3);
       setIsProcessing(false);

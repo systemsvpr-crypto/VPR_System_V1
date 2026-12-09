@@ -4,7 +4,14 @@ import { normalizeGroupKey } from '../lib/productGrouping';
 
 // Only these godowns read/write product assignments via public.godown_products;
 // all other godowns keep using the legacy products.godown_id column.
-const MULTI_PRODUCT_GODOWN_NAMES = new Set(['darba', 'dp', 'dusera', 'pp']);
+const MULTI_PRODUCT_GODOWN_NAMES = new Set([
+  'darba',
+  'dp',
+  'dusera',
+  'pp',
+  'pp godown',
+  'pp factory',
+]);
 
 export const isMultiProductGodown = (godownOrName) => {
   const name = typeof godownOrName === 'string' ? godownOrName : godownOrName?.name;
@@ -572,13 +579,13 @@ const deleteOrphanedGroups = async (groupIds) => {
   }
 };
 
-const cascadeDeleteProducts = async (productIds, groupIds = []) => {
-  // 1. Clean up stock transactions for these products (opening stock, voided entries, etc.)
-  await mutateInChunks(productIds, (chunk) =>
-    supabase.from('transactions').delete().in('product_id', chunk)
-  );
-
-  // 2. Clean up manual Product Grouping & Godown Product memberships
+// Soft-deletes products while preserving all historical records (transactions,
+// purchase indents, sales orders, daily snapshots). Only active assignment
+// links (product_group_members, godown_products) are removed; the DB's
+// `soft_delete_row` trigger marks `products.is_deleted = true` instead of
+// removing rows so foreign keys and embedded history names remain intact.
+const softDeleteProducts = async (productIds, groupIds = []) => {
+  // 1. Clean up active manual Product Grouping & Godown Product memberships
   await mutateInChunks(productIds, (chunk) =>
     supabase.from('product_group_members').delete().in('product_id', chunk)
   );
@@ -587,12 +594,13 @@ const cascadeDeleteProducts = async (productIds, groupIds = []) => {
     supabase.from('godown_products').delete().in('product_id', chunk).eq('is_deleted', false)
   );
 
-  // 3. Delete product records themselves
+  // 2. Soft-delete product records themselves (stock transactions, purchase
+  //    indents, and sales orders are intentionally preserved as history)
   await mutateInChunks(productIds, (chunk) =>
     supabase.from('products').delete().in('product_id', chunk)
   );
 
-  // 4. Clean up orphaned product groups if no more products remain in them
+  // 3. Clean up orphaned product groups if no active products remain in them
   if (groupIds.length > 0) {
     try {
       await deleteOrphanedGroups(groupIds);
@@ -603,80 +611,31 @@ const cascadeDeleteProducts = async (productIds, groupIds = []) => {
 };
 
 export const deleteProduct = async (product_id) => {
-  const { data: product } = await supabase
+  const { data: product, error } = await supabase
     .from('products')
     .select('group_id')
     .eq('product_id', product_id)
     .maybeSingle();
+  if (error) throw error;
 
-  // Check if product is still referenced by business records (purchase indents or sales orders)
-  const usageChecks = [
-    { table: 'purchase_indent_items', label: 'purchase indents' },
-    { table: 'sales_order_items', label: 'sales orders' },
-  ];
-  const counts = await Promise.all(usageChecks.map(({ table }) =>
-    supabase.from(table).select('product_id', { count: 'exact', head: true }).eq('product_id', product_id)
-  ));
-  const usedIn = usageChecks.filter((_, i) => {
-    if (counts[i].error) throw counts[i].error;
-    return (counts[i].count || 0) > 0;
-  });
-  if (usedIn.length > 0) {
-    throw new Error(`This product can't be deleted because it is already used in ${usedIn.map(u => u.label).join(', ')}.`);
-  }
-
-  await cascadeDeleteProducts([product_id], [product?.group_id]);
+  await softDeleteProducts([product_id], [product?.group_id]);
 };
 
 export const deleteProductsBulk = async (productIds) => {
   const ids = [...new Set(productIds)].filter(Boolean);
   if (ids.length === 0) return { deletedCount: 0, blockedProducts: [] };
 
-  const [productRows, indentRows, orderRows] = await Promise.all([
-    fetchAllRowsInChunks(ids, (chunk) =>
-      supabase.from('products').select('product_id, name, group_id').in('product_id', chunk)
-    ),
-    fetchAllRowsInChunks(ids, (chunk) =>
-      supabase.from('purchase_indent_items').select('product_id').in('product_id', chunk)
-    ),
-    fetchAllRowsInChunks(ids, (chunk) =>
-      supabase.from('sales_order_items').select('product_id').in('product_id', chunk)
-    ),
-  ]);
+  const productRows = await fetchAllRowsInChunks(ids, (chunk) =>
+    supabase.from('products').select('product_id, group_id').in('product_id', chunk)
+  );
 
-  const indentUsedSet = new Set(indentRows.map(r => r.product_id));
-  const orderUsedSet = new Set(orderRows.map(r => r.product_id));
-  const productById = new Map(productRows.map(p => [p.product_id, p]));
+  const deletableIds = productRows.map(p => p.product_id).filter(Boolean);
+  if (deletableIds.length === 0) return { deletedCount: 0, blockedProducts: [] };
 
-  const blockedProducts = [];
-  const deletableIds = [];
+  const groupIds = productRows.map(p => p.group_id).filter(Boolean);
+  await softDeleteProducts(deletableIds, groupIds);
 
-  for (const id of ids) {
-    const usedIn = [];
-    if (indentUsedSet.has(id)) usedIn.push('purchase indents');
-    if (orderUsedSet.has(id)) usedIn.push('sales orders');
-    if (usedIn.length > 0) {
-      blockedProducts.push({
-        product_id: id,
-        name: productById.get(id)?.name || id,
-        usedIn,
-      });
-    } else {
-      deletableIds.push(id);
-    }
-  }
-
-  if (deletableIds.length === 0) {
-    if (blockedProducts.length === 1) {
-      throw new Error(`"${blockedProducts[0].name}" can't be deleted because it is already used in ${blockedProducts[0].usedIn.join(', ')}.`);
-    }
-    throw new Error(`None of the ${blockedProducts.length} selected products can be deleted because they are already used in purchase indents or sales orders.`);
-  }
-
-  const groupIds = deletableIds.map(id => productById.get(id)?.group_id).filter(Boolean);
-  await cascadeDeleteProducts(deletableIds, groupIds);
-
-  return { deletedCount: deletableIds.length, blockedProducts };
+  return { deletedCount: deletableIds.length, blockedProducts: [] };
 };
 
 export const deleteGodown = async (godown_id) => {

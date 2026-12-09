@@ -88,7 +88,16 @@ const NoAccess = () => (
 );
 
 const FirstAllowedPage = ({ user }) => {
-  const first = PAGE_TABS.checklist.find((t) => canAccessChecklistPage(user, t.id));
+  const isAdmin = String(user?.role || "").toUpperCase().includes("ADMIN");
+  // Doers (non-admin) open on their own task list first; admins keep the dashboard.
+  const preferred = isAdmin
+    ? null
+    : PAGE_TABS.checklist.find(
+        (t) => t.id === "checklist_task" && canAccessChecklistPage(user, t.id),
+      );
+  const first =
+    preferred ||
+    PAGE_TABS.checklist.find((t) => canAccessChecklistPage(user, t.id));
   return first ? <Navigate to={`/checklist/${first.path}`} replace /> : <NoAccess />;
 };
 

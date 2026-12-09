@@ -29,6 +29,7 @@ const getSheetProductIds = async (signal) => {
     .from('products')
     .select('product_id')
     .in('group_id', groupIds)
+    .in('is_deleted', [true, false])
     .abortSignal(signal));
   return (products || []).map(p => p.product_id);
 };

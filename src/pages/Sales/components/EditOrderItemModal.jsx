@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dropdown } from '@/components/ui/dropdown';
 import { DatePicker } from '@/components/ui/date-picker';
+import { FieldError, errorInputClass } from '@/components/ui/field-error';
 import { sanitizeQtyInput } from '@/lib/qty';
 import { updatePendingDispatchOrderItem, calcKgLineAmount } from '../../../services/salesService';
 import { canEditOrDelete } from '../../../lib/permissions';
@@ -35,8 +36,10 @@ const EditOrderItemModal = ({
   const [unit, setUnit] = useState('bag');
   const [unitPrice, setUnitPrice] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [errors, setErrors] = useState({});
 
   useEffect(() => {
+    setErrors({});
     if (item && isOpen) {
       const order = item.sales_orders || {};
       setOrderDate(order.order_date ? order.order_date.split('T')[0] : new Date().toISOString().split('T')[0]);
@@ -88,27 +91,21 @@ const EditOrderItemModal = ({
       toast.error('Permission denied. Only Admins can edit order details.');
       return;
     }
-    if (!orderDate) {
-      toast.error('Please select an order date.');
-      return;
-    }
-    if (!customerId) {
-      toast.error('Please select a customer.');
-      return;
-    }
-    if (!productId) {
-      toast.error('Please select a product.');
-      return;
-    }
+    const nextErrors = {};
+    if (!orderDate) nextErrors.orderDate = 'Please select an order date.';
+    if (!customerId) nextErrors.customerId = 'Please select a customer.';
+    if (!productId) nextErrors.productId = 'Please select a product.';
     const parsedQty = parseFloat(quantity);
     if (!parsedQty || parsedQty <= 0) {
-      toast.error('Please enter a valid quantity.');
+      nextErrors.quantity = 'Please enter a valid quantity.';
+    } else if (plannedQty > 0 && parsedQty < plannedQty) {
+      nextErrors.quantity = `Cannot reduce below already planned/dispatched (${plannedQty} ${unit.toUpperCase()}).`;
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
       return;
     }
-    if (plannedQty > 0 && parsedQty < plannedQty) {
-      toast.error(`Cannot reduce quantity below already planned/dispatched amount (${plannedQty} ${unit.toUpperCase()}).`);
-      return;
-    }
+    setErrors({});
 
     setSubmitting(true);
     try {
@@ -159,7 +156,7 @@ const EditOrderItemModal = ({
           </div>
         </ModalHeader>
 
-        <form onSubmit={handleSubmit}>
+        <form onSubmit={handleSubmit} noValidate>
           <ModalBody className="space-y-4 py-4 text-xs">
             {/* 1. Order-Level Fields (Filled in Create Order) */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -169,10 +166,11 @@ const EditOrderItemModal = ({
                 </label>
                 <DatePicker
                   value={orderDate}
-                  onChange={(e) => setOrderDate(e.target.value)}
+                  onChange={(e) => { setOrderDate(e.target.value); setErrors(p => ({ ...p, orderDate: undefined })); }}
                   placeholder="Order date..."
-                  className="h-9 w-full"
+                  className={`h-9 w-full ${errorInputClass(errors.orderDate)}`}
                 />
+                <FieldError message={errors.orderDate} />
               </div>
 
               <div className="space-y-1 sm:col-span-2">
@@ -181,12 +179,13 @@ const EditOrderItemModal = ({
                 </label>
                 <Dropdown
                   value={customerId}
-                  onValueChange={setCustomerId}
+                  onValueChange={(v) => { setCustomerId(v); setErrors(p => ({ ...p, customerId: undefined })); }}
                   options={customerOptions}
                   placeholder="Select customer..."
                   searchPlaceholder="Search customers..."
-                  className="h-9 w-full"
+                  className={`h-9 w-full ${errorInputClass(errors.customerId)}`}
                 />
+                <FieldError message={errors.customerId} />
               </div>
             </div>
 
@@ -210,13 +209,14 @@ const EditOrderItemModal = ({
               </label>
               <Dropdown
                 value={productId}
-                onValueChange={setProductId}
+                onValueChange={(v) => { setProductId(v); setErrors(p => ({ ...p, productId: undefined })); }}
                 options={productOptions}
                 placeholder="Select product..."
                 searchPlaceholder="Search products..."
                 disabled={plannedQty > 0}
-                className="h-9 w-full"
+                className={`h-9 w-full ${errorInputClass(errors.productId)}`}
               />
+              <FieldError message={errors.productId} />
               {plannedQty > 0 && (
                 <p className="text-[11px] text-amber-600">Product locked because this item already has active dispatch plans.</p>
               )}
@@ -229,11 +229,11 @@ const EditOrderItemModal = ({
                   type="text"
                   inputMode="decimal"
                   value={quantity}
-                  onChange={(e) => setQuantity(sanitizeQtyInput(e.target.value))}
+                  onChange={(e) => { setQuantity(sanitizeQtyInput(e.target.value)); setErrors(p => ({ ...p, quantity: undefined })); }}
                   placeholder="0.00"
-                  className="h-9"
-                  required
+                  className={`h-9 ${errorInputClass(errors.quantity)}`}
                 />
+                <FieldError message={errors.quantity} />
                 {plannedQty > 0 && (
                   <p className="text-[10px] text-slate-500">Min: {plannedQty} (already planned)</p>
                 )}

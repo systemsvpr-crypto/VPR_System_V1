@@ -38,12 +38,13 @@ export const getStockBalance = async (productId, godownId) => {
   return data?.current_stock ?? 0;
 };
 
-export const getProduct = async (productId) => {
-  const { data, error } = await supabase
+export const getProduct = async (productId, { includeDeleted = false } = {}) => {
+  let q = supabase
     .from('products')
     .select('*')
-    .eq('product_id', productId)
-    .single();
+    .eq('product_id', productId);
+  if (includeDeleted) q = q.in('is_deleted', [true, false]);
+  const { data, error } = await q.single();
   if (error) throw error;
   return data;
 };
@@ -131,13 +132,18 @@ export const bulkAddFactoryStock = (rows) => bulkAddStockInTxn('IN_FACTORY', row
 export const addProductionStock = (payload) => addStockInTxn('PRODUCTION_IN', payload);
 export const bulkAddProductionStock = (rows) => bulkAddStockInTxn('PRODUCTION_IN', rows);
 
-export const transferStock = async ({ product_id, from_godown_id, to_godown_id, qty, txn_date, created_by }) => {
+export const transferStock = async ({ product_id, from_product_id, to_product_id, from_godown_id, to_godown_id, qty, txn_date, created_by }) => {
+  const srcProductId = from_product_id || product_id;
+  const dstProductId = to_product_id || product_id;
+  if (!srcProductId || !dstProductId) throw new Error('Source and destination products are required.');
   if (!qty || Number(qty) <= 0) throw new Error('Quantity must be greater than zero.');
   if (!hasValidQtyPrecision(Number(qty))) throw new Error('Quantity can have at most two decimal places.');
   if (txn_date > getTodayLocal()) throw new Error('Transaction date cannot be in the future.');
-  if (from_godown_id === to_godown_id) throw new Error('Source and destination godowns must be different.');
+  if (srcProductId === dstProductId && from_godown_id === to_godown_id) {
+    throw new Error('Source and destination godowns must be different.');
+  }
 
-  const available = await getStockBalance(product_id, from_godown_id);
+  const available = await getStockBalance(srcProductId, from_godown_id);
   if (available < Number(qty)) throw new Error(`Cannot transfer ${qty} units. Available stock: ${available}.`);
 
   const { data: destGodown } = await supabase
@@ -154,12 +160,12 @@ export const transferStock = async ({ product_id, from_godown_id, to_godown_id, 
     .from('transactions')
     .insert([
       {
-        product_id, godown_id: from_godown_id, txn_date,
+        product_id: srcProductId, godown_id: from_godown_id, txn_date,
         txn_type: 'TRANSFER_OUT', qty: Number(qty),
         is_void: false, pair_id, created_by, back_dated,
       },
       {
-        product_id, godown_id: to_godown_id, txn_date,
+        product_id: dstProductId, godown_id: to_godown_id, txn_date,
         txn_type: 'TRANSFER_IN', qty: Number(qty),
         is_void: false, pair_id, created_by, back_dated,
       },
@@ -183,7 +189,7 @@ export const bulkTransferStock = async (rows, created_by) => {
   if (!rows || rows.length === 0) return { successCount: 0, errorCount: 0, errors };
 
   const today = getTodayLocal();
-  const productIds = [...new Set(rows.map(r => r.product_id).filter(Boolean))];
+  const productIds = [...new Set(rows.flatMap(r => [r.from_product_id || r.product_id, r.to_product_id || r.product_id]).filter(Boolean))];
   const godownIds = [...new Set(rows.flatMap(r => [r.from_godown_id, r.to_godown_id]).filter(Boolean))];
 
   const { data: stockRows, error: stockErr } = await supabase
@@ -209,14 +215,20 @@ export const bulkTransferStock = async (rows, created_by) => {
 
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
+    const fromProductId = row.from_product_id || row.product_id;
+    const toProductId = row.to_product_id || row.product_id;
+    const isSameProduct = fromProductId === toProductId;
     const label = `Row ${i + 1}${row.productName ? `: ${row.productName}` : ''}`;
     const qty = Number(row.qty);
     const txnDate = row.txn_date || today;
 
-    if (!row.product_id) { errors.push({ row: label, message: 'Product is required' }); continue; }
+    if (!fromProductId || !toProductId) { errors.push({ row: label, message: 'Source and destination products are required' }); continue; }
     if (!row.from_godown_id) { errors.push({ row: label, message: 'Source godown is required' }); continue; }
     if (!row.to_godown_id) { errors.push({ row: label, message: 'Destination godown is required' }); continue; }
-    if (row.from_godown_id === row.to_godown_id) { errors.push({ row: label, message: 'Source and destination godowns must be different' }); continue; }
+    if (isSameProduct && row.from_godown_id === row.to_godown_id) {
+      errors.push({ row: label, message: 'Source and destination godowns must be different' });
+      continue;
+    }
     if (isNaN(qty) || qty <= 0 || !hasValidQtyPrecision(qty)) {
       errors.push({ row: label, message: 'Quantity must be a valid positive number with at most two decimal places' });
       continue;
@@ -224,7 +236,7 @@ export const bulkTransferStock = async (rows, created_by) => {
     if (txnDate > today) { errors.push({ row: label, message: 'Date cannot be in the future' }); continue; }
     if (!activeMap[row.to_godown_id]) { errors.push({ row: label, message: 'Destination godown is inactive' }); continue; }
 
-    const stockKey = `${row.product_id}_${row.from_godown_id}`;
+    const stockKey = `${fromProductId}_${row.from_godown_id}`;
     const available = stockMap[stockKey] || 0;
     const alreadyDeducted = deductedMap[stockKey] || 0;
     const remaining = available - alreadyDeducted;
@@ -237,8 +249,8 @@ export const bulkTransferStock = async (rows, created_by) => {
     const pair_id = crypto.randomUUID();
     const back_dated = txnDate < today;
     validEntries.push(
-      { product_id: row.product_id, godown_id: row.from_godown_id, txn_date: txnDate, txn_type: 'TRANSFER_OUT', qty, is_void: false, pair_id, created_by, back_dated },
-      { product_id: row.product_id, godown_id: row.to_godown_id, txn_date: txnDate, txn_type: 'TRANSFER_IN', qty, is_void: false, pair_id, created_by, back_dated },
+      { product_id: fromProductId, godown_id: row.from_godown_id, txn_date: txnDate, txn_type: 'TRANSFER_OUT', qty, is_void: false, pair_id, created_by, back_dated },
+      { product_id: toProductId, godown_id: row.to_godown_id, txn_date: txnDate, txn_type: 'TRANSFER_IN', qty, is_void: false, pair_id, created_by, back_dated },
     );
   }
 
@@ -351,7 +363,7 @@ export const bulkAddManualDispatchStock = async (entries) => {
 };
 
 export const runFSG = async (productId, godownId, fromDate, { removeTxnIds = [], addRows = [] }) => {
-  const product = await getProduct(productId);
+  const product = await getProduct(productId, { includeDeleted: true });
 
   const { data: anchorRows } = await supabase
     .from('transactions')
@@ -403,7 +415,7 @@ export const runFSG = async (productId, godownId, fromDate, { removeTxnIds = [],
 };
 
 export const getAffectedTransactionsImpact = async (productId, godownId, fromDate, { removeTxnIds = [], addRows = [] }) => {
-  const product = await getProduct(productId);
+  const product = await getProduct(productId, { includeDeleted: true });
 
   const { data: anchorRows } = await supabase
     .from('transactions')
@@ -454,7 +466,7 @@ export const getAffectedTransactionsImpact = async (productId, godownId, fromDat
     });
   }
 
-  return { anchorBalance, rows, godownId };
+  return { anchorBalance, rows, godownId, productId };
 };
 
 export const getVoidTransactionImpact = async (txn) => {
@@ -679,11 +691,17 @@ export const editTransfer = async (pairId, updates, created_by) => {
 
   const txnDate = updates.txn_date || outLeg.txn_date;
   if (txnDate > getTodayLocal()) throw new Error('Transaction date cannot be in the future.');
-  if (updates.product_id && updates.product_id !== outLeg.product_id) throw new Error('Product cannot be changed.');
+  if (updates.from_product_id && updates.from_product_id !== outLeg.product_id) throw new Error('Source product cannot be changed.');
+  if (updates.to_product_id && updates.to_product_id !== inLeg.product_id) throw new Error('Destination product cannot be changed.');
+  if (updates.product_id && outLeg.product_id === inLeg.product_id && updates.product_id !== outLeg.product_id) {
+    throw new Error('Product cannot be changed.');
+  }
 
   const fromGodownId = updates.from_godown_id || outLeg.godown_id;
   const toGodownId = updates.to_godown_id || inLeg.godown_id;
-  if (fromGodownId === toGodownId) throw new Error('Source and destination must be different.');
+  if (outLeg.product_id === inLeg.product_id && fromGodownId === toGodownId) {
+    throw new Error('Source and destination must be different.');
+  }
 
   if (fromGodownId !== outLeg.godown_id) {
     const { data: g } = await supabase.from('godowns').select('is_active').eq('godown_id', fromGodownId).single();
@@ -1253,7 +1271,7 @@ export const getTransactionsPage = async ({
 
   if (safeSearch) {
     const [pRows, gRows] = await Promise.all([
-      fetchAllRows(() => supabase.from('products').select('product_id').ilike('name', `%${safeSearch}%`)),
+      fetchAllRows(() => supabase.from('products').select('product_id').ilike('name', `%${safeSearch}%`).in('is_deleted', [true, false])),
       fetchAllRows(() => supabase.from('godowns').select('godown_id').ilike('name', `%${safeSearch}%`)),
     ]);
     matchingProductIds = pRows.map((p) => p.product_id).filter(Boolean);

@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { DatePicker } from '@/components/ui/date-picker';
 import { Dropdown } from '@/components/ui/dropdown';
+import { FieldError, errorInputClass } from '@/components/ui/field-error';
 import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter } from '@/components/ui/modal';
 import BulkOrderProductsModal from './BulkOrderProductsModal';
 import ProductModal from '../../Master/components/ProductModal';
@@ -26,6 +27,7 @@ const OrderModal = ({ isOpen, onClose, user, onSuccess, editingOrder, products, 
   const [submitting, setSubmitting] = useState(false);
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
   const [notifyCustomer, setNotifyCustomer] = useState(true);
+  const [errors, setErrors] = useState({ rowErrors: {} });
 
   // Products/customers created on the fly (via the "+ Add New Product/Customer"
   // row pinned inside their dropdowns) — kept alongside the lists loaded from
@@ -83,6 +85,7 @@ const OrderModal = ({ isOpen, onClose, user, onSuccess, editingOrder, products, 
   const isItemLocked = (itemId) => itemId && lockedItemIds.has(itemId);
 
   useEffect(() => {
+    setErrors({ rowErrors: {} });
     if (!isOpen) {
       setForm({
         order_date: new Date().toISOString().split('T')[0],
@@ -131,14 +134,29 @@ const OrderModal = ({ isOpen, onClose, user, onSuccess, editingOrder, products, 
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.order_number.trim()) { toast.error('Order number is required.'); return; }
-    if (!form.customer_id) { toast.error('Please select a customer.'); return; }
-    if (form.items.length === 0) { toast.error('Add at least one product.'); return; }
-    for (const [i, item] of form.items.entries()) {
-      if (!item.product_id) { toast.error(`Item ${i + 1}: Select a product.`); return; }
-      const product = allProducts.find(p => p.product_id === item.product_id);
-      if (!getComputedQty(item, product)) { toast.error(`Item ${i + 1}: Enter a valid quantity.`); return; }
+    const nextErrors = { rowErrors: {} };
+    if (!form.order_date) nextErrors.order_date = 'Order date is required.';
+    if (!form.order_number.trim()) nextErrors.order_number = 'Order number is required.';
+    if (!form.customer_id) nextErrors.customer_id = 'Please select a customer.';
+    if (form.items.length === 0) {
+      nextErrors.items = 'Add at least one product.';
+    } else {
+      form.items.forEach((item, i) => {
+        const rowErr = {};
+        if (!item.product_id) rowErr.product_id = 'Select a product.';
+        const product = allProducts.find(p => p.product_id === item.product_id);
+        if (!getComputedQty(item, product)) rowErr.qty = 'Enter a valid quantity.';
+        if (Object.keys(rowErr).length > 0) nextErrors.rowErrors[i] = rowErr;
+      });
     }
+    if (
+      nextErrors.order_date || nextErrors.order_number || nextErrors.customer_id ||
+      nextErrors.items || Object.keys(nextErrors.rowErrors).length > 0
+    ) {
+      setErrors(nextErrors);
+      return;
+    }
+    setErrors({ rowErrors: {} });
     // quantity is always the product's real master-unit figure, converted
     // from whichever Unit + Qty the row was actually entered in — see
     // getComputedQty. Selected_Unit/sales_qty are kept alongside purely as a
@@ -183,7 +201,20 @@ const OrderModal = ({ isOpen, onClose, user, onSuccess, editingOrder, products, 
     setSubmitting(false);
   };
 
+  const clearRowError = (index, field) => {
+    setErrors(prev => {
+      if (!prev.rowErrors?.[index]?.[field]) return prev;
+      const nextRow = { ...prev.rowErrors[index] };
+      delete nextRow[field];
+      const nextRows = { ...prev.rowErrors };
+      if (Object.keys(nextRow).length === 0) delete nextRows[index];
+      else nextRows[index] = nextRow;
+      return { ...prev, rowErrors: nextRows };
+    });
+  };
+
   const addItem = () => {
+    setErrors(prev => ({ ...prev, items: undefined }));
     setForm({ ...form, items: [...form.items, { product_id: '', godown_id: '', unit_price: '', Selected_Unit: '', sales_qty: '' }] });
   };
 
@@ -194,6 +225,7 @@ const OrderModal = ({ isOpen, onClose, user, onSuccess, editingOrder, products, 
   };
 
   const removeItem = (index) => {
+    setErrors(prev => ({ ...prev, rowErrors: {} }));
     setForm({ ...form, items: form.items.filter((_, i) => i !== index) });
   };
 
@@ -226,6 +258,7 @@ const OrderModal = ({ isOpen, onClose, user, onSuccess, editingOrder, products, 
   };
 
   const handleProductChange = (index, productId) => {
+    clearRowError(index, 'product_id');
     const product = allProducts.find(p => p.product_id === productId);
     const customer = allCustomers.find(c => String(c.customer_id) === String(form.customer_id));
     const suggestedRate = getProductRateForCustomer(product, customer, ranks, productGroups);
@@ -240,6 +273,7 @@ const OrderModal = ({ isOpen, onClose, user, onSuccess, editingOrder, products, 
   };
 
   const handleCustomerChange = (customerId) => {
+    setErrors(prev => ({ ...prev, customer_id: undefined }));
     const customer = allCustomers.find(c => String(c.customer_id) === String(customerId));
     setForm(prev => {
       const updatedItems = prev.items.map(item => {
@@ -275,6 +309,7 @@ const OrderModal = ({ isOpen, onClose, user, onSuccess, editingOrder, products, 
   };
 
   const handleQtyChange = (index, value) => {
+    clearRowError(index, 'qty');
     const items = [...form.items];
     items[index] = { ...items[index], sales_qty: sanitizeQtyInput(value) };
     setForm({ ...form, items });
@@ -385,16 +420,29 @@ const OrderModal = ({ isOpen, onClose, user, onSuccess, editingOrder, products, 
               </div>
             </div>
           </ModalHeader>
-          <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0 overflow-hidden">
+          <form onSubmit={handleSubmit} noValidate className="flex flex-col flex-1 min-h-0 overflow-hidden">
             <ModalBody>
               <div className="grid grid-cols-3 gap-3">
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">Order Date <span className="text-red-500">*</span></label>
-                  <DatePicker value={form.order_date} onChange={(e) => setForm({ ...form, order_date: e.target.value })} disabled={anyItemLocked} />
+                  <DatePicker
+                    value={form.order_date}
+                    onChange={(e) => { setForm({ ...form, order_date: e.target.value }); setErrors(p => ({ ...p, order_date: undefined })); }}
+                    disabled={anyItemLocked}
+                    className={errorInputClass(errors.order_date)}
+                  />
+                  <FieldError message={errors.order_date} />
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">Order Number <span className="text-red-500">*</span></label>
-                  <Input value={form.order_number} onChange={(e) => setForm({ ...form, order_number: e.target.value })} placeholder="e.g. VPR/OR-001" disabled={anyItemLocked} />
+                  <Input
+                    value={form.order_number}
+                    onChange={(e) => { setForm({ ...form, order_number: e.target.value }); setErrors(p => ({ ...p, order_number: undefined })); }}
+                    placeholder="e.g. VPR/OR-001"
+                    disabled={anyItemLocked}
+                    className={errorInputClass(errors.order_number)}
+                  />
+                  <FieldError message={errors.order_number} />
                 </div>
                 <div>
                   <div className="flex items-center justify-between mb-1">
@@ -416,8 +464,10 @@ const OrderModal = ({ isOpen, onClose, user, onSuccess, editingOrder, products, 
                     })}
                     placeholder="Select customer..." searchPlaceholder="Search customers..."
                     align="start" disabled={anyItemLocked}
+                    className={errorInputClass(errors.customer_id)}
                     onAddNew={anyItemLocked ? undefined : () => setCustomerQuickAddOpen(true)}
                     addNewLabel="+ Add New Customer" />
+                  <FieldError message={errors.customer_id} />
                 </div>
               </div>
 
@@ -426,20 +476,24 @@ const OrderModal = ({ isOpen, onClose, user, onSuccess, editingOrder, products, 
                 {form.items.length === 0 && (
                   <p className="text-xs text-slate-400 italic mb-2">No products added yet.</p>
                 )}
+                <FieldError message={errors.items} className="mb-2" />
                 <div className="space-y-3 max-h-72 overflow-y-auto pr-1 border border-slate-200/80 rounded-xl p-3 bg-slate-50/50">
                   {form.items.map((item, i) => {
                     const itemLocked = isItemLocked(item.item_id);
                     const selectedProduct = allProducts.find(p => p.product_id === item.product_id);
                     const computedQty = getComputedQty(item, selectedProduct);
+                    const rowErr = errors.rowErrors?.[i] || {};
                     return (
-                    <div key={i} className="grid grid-cols-[repeat(14,minmax(0,1fr))] gap-2 items-end">
+                    <div key={i} className="grid grid-cols-[repeat(14,minmax(0,1fr))] gap-2 items-start">
                       <div className="col-span-5">
                         <label className="block text-xs font-medium text-slate-500 mb-1">Product <span className="text-red-500">*</span></label>
                         <Dropdown value={item.product_id} onValueChange={(v) => handleProductChange(i, v)}
                           options={productOptions} placeholder="Select product..." searchPlaceholder="Search products..."
                           align="start" disabled={itemLocked}
+                          className={errorInputClass(rowErr.product_id)}
                           onAddNew={itemLocked ? undefined : () => { setQuickAddProductRow(i); setProductQuickAddOpen(true); }}
                           addNewLabel="+ Add New Product" />
+                        <FieldError message={rowErr.product_id} />
                       </div>
                       <div className="col-span-2">
                         <label className="block text-xs font-medium text-slate-500 mb-1">Unit</label>
@@ -477,7 +531,9 @@ const OrderModal = ({ isOpen, onClose, user, onSuccess, editingOrder, products, 
                       <div className="col-span-2">
                         <label className="block text-xs font-medium text-slate-500 mb-1">Qty <span className="text-red-500">*</span></label>
                         <Input type="text" inputMode="decimal" placeholder="Qty"
-                          value={getItemRawQty(item)} onChange={(e) => handleQtyChange(i, e.target.value)} disabled={itemLocked} />
+                          value={getItemRawQty(item)} onChange={(e) => handleQtyChange(i, e.target.value)} disabled={itemLocked}
+                          className={errorInputClass(rowErr.qty)} />
+                        <FieldError message={rowErr.qty} />
                       </div>
                       <div className="col-span-2">
                         <label className="block text-xs font-medium text-slate-500 mb-1">Order Qty</label>
@@ -485,7 +541,7 @@ const OrderModal = ({ isOpen, onClose, user, onSuccess, editingOrder, products, 
                           {computedQty || <span className="text-slate-300">—</span>}
                         </div>
                       </div>
-                      <div className="col-span-1 flex items-end pb-0.5">
+                      <div className="col-span-1 flex items-end pt-6 pb-0.5">
                         <button type="button" onClick={() => !itemLocked && removeItem(i)}
                           className={`p-1.5 rounded transition-all ${itemLocked ? 'text-slate-200 cursor-not-allowed' : 'text-red-400 hover:text-red-600 hover:bg-red-50'}`}>
                           <X size={18} />

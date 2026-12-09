@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { DatePicker } from '@/components/ui/date-picker';
 import { Dropdown } from '@/components/ui/dropdown';
+import { FieldError, errorInputClass } from '@/components/ui/field-error';
 import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter } from '@/components/ui/modal';
 import BulkIndentProductsModal from './BulkIndentProductsModal';
 import ProductModal from '../../Master/components/ProductModal';
@@ -44,6 +45,7 @@ const IndentModal = ({ isOpen, onClose, user, onSuccess, editingIndent, products
   });
   const [submitting, setSubmitting] = useState(false);
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
+  const [errors, setErrors] = useState({ rowErrors: {} });
 
   // Sync prop changes for groups
   useEffect(() => {
@@ -114,6 +116,7 @@ const IndentModal = ({ isOpen, onClose, user, onSuccess, editingIndent, products
   const isEditing = !!editingIndent;
 
   useEffect(() => {
+    setErrors({ rowErrors: {} });
     if (!isOpen) {
       setForm({
         indent_date: new Date().toISOString().split('T')[0],
@@ -184,18 +187,31 @@ const IndentModal = ({ isOpen, onClose, user, onSuccess, editingIndent, products
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.indent_number.trim()) { toast.error('Indent number is required.'); return; }
-    // Vendor and each item's Rate are required; Godown is still optional
-    // and can be decided later, per item, on Vendor Approval.
-    if (!form.vendor_id) { toast.error('Please select a vendor.'); return; }
-    if (!form.expected_delivery_date) { toast.error('Please select an expected delivery date.'); return; }
-    if (form.items.length === 0) { toast.error('Add at least one product.'); return; }
-    for (const [i, item] of form.items.entries()) {
-      if (!item.product_id) { toast.error(`Item ${i + 1}: Select a product.`); return; }
-      if (!(Number(item.rate) > 0)) { toast.error(`Item ${i + 1}: Enter a rate.`); return; }
-      const product = allProducts.find(p => p.product_id === item.product_id);
-      if (!getComputedQty(item, product)) { toast.error(`Item ${i + 1}: Enter a valid quantity.`); return; }
+    const nextErrors = { rowErrors: {} };
+    if (!form.indent_date) nextErrors.indent_date = 'Indent date is required.';
+    if (!form.indent_number.trim()) nextErrors.indent_number = 'Indent number is required.';
+    if (!form.vendor_id) nextErrors.vendor_id = 'Please select a vendor.';
+    if (!form.expected_delivery_date) nextErrors.expected_delivery_date = 'Please select an expected delivery date.';
+    if (form.items.length === 0) {
+      nextErrors.items = 'Add at least one product.';
+    } else {
+      form.items.forEach((item, i) => {
+        const rowErr = {};
+        if (!item.product_id) rowErr.product_id = 'Select a product.';
+        if (!(Number(item.rate) > 0)) rowErr.rate = 'Enter a rate.';
+        const product = allProducts.find(p => p.product_id === item.product_id);
+        if (!getComputedQty(item, product)) rowErr.qty = 'Enter a valid quantity.';
+        if (Object.keys(rowErr).length > 0) nextErrors.rowErrors[i] = rowErr;
+      });
     }
+    if (
+      nextErrors.indent_date || nextErrors.indent_number || nextErrors.vendor_id ||
+      nextErrors.expected_delivery_date || nextErrors.items || Object.keys(nextErrors.rowErrors).length > 0
+    ) {
+      setErrors(nextErrors);
+      return;
+    }
+    setErrors({ rowErrors: {} });
     // Indent Qty (quantity) is always the product's real master-unit
     // figure, converted from whichever Unit + Qty the row was actually
     // entered in — see getComputedQty. direct_indent_unit/direct_indent_qty
@@ -253,7 +269,20 @@ const IndentModal = ({ isOpen, onClose, user, onSuccess, editingIndent, products
     setSubmitting(false);
   };
 
+  const clearRowError = (index, field) => {
+    setErrors(prev => {
+      if (!prev.rowErrors?.[index]?.[field]) return prev;
+      const nextRow = { ...prev.rowErrors[index] };
+      delete nextRow[field];
+      const nextRows = { ...prev.rowErrors };
+      if (Object.keys(nextRow).length === 0) delete nextRows[index];
+      else nextRows[index] = nextRow;
+      return { ...prev, rowErrors: nextRows };
+    });
+  };
+
   const addItem = () => {
+    setErrors(prev => ({ ...prev, items: undefined }));
     setForm({
       ...form,
       items: [
@@ -264,12 +293,14 @@ const IndentModal = ({ isOpen, onClose, user, onSuccess, editingIndent, products
   };
 
   const updateItem = (index, field, value) => {
+    if (field === 'rate') clearRowError(index, 'rate');
     const items = [...form.items];
     items[index][field] = value;
     setForm({ ...form, items });
   };
 
   const removeItem = (index) => {
+    setErrors(prev => ({ ...prev, rowErrors: {} }));
     setForm({ ...form, items: form.items.filter((_, i) => i !== index) });
   };
 
@@ -296,6 +327,7 @@ const IndentModal = ({ isOpen, onClose, user, onSuccess, editingIndent, products
   };
 
   const handleProductChange = (index, productId) => {
+    clearRowError(index, 'product_id');
     const product = allProducts.find(p => p.product_id === productId);
     const items = [...form.items];
     const currentItem = items[index];
@@ -327,6 +359,7 @@ const IndentModal = ({ isOpen, onClose, user, onSuccess, editingIndent, products
   };
 
   const handleQtyChange = (index, value) => {
+    clearRowError(index, 'qty');
     const items = [...form.items];
     items[index] = { ...items[index], direct_indent_qty: sanitizeQtyInput(value) };
     setForm({ ...form, items });
@@ -437,16 +470,27 @@ const IndentModal = ({ isOpen, onClose, user, onSuccess, editingIndent, products
               </div>
             </div>
           </ModalHeader>
-          <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0 overflow-hidden">
+          <form onSubmit={handleSubmit} noValidate className="flex flex-col flex-1 min-h-0 overflow-hidden">
             <ModalBody>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">Indent Date <span className="text-red-500">*</span></label>
-                  <DatePicker value={form.indent_date} onChange={(e) => setForm({ ...form, indent_date: e.target.value })} />
+                  <DatePicker
+                    value={form.indent_date}
+                    onChange={(e) => { setForm({ ...form, indent_date: e.target.value }); setErrors(p => ({ ...p, indent_date: undefined })); }}
+                    className={errorInputClass(errors.indent_date)}
+                  />
+                  <FieldError message={errors.indent_date} />
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">Indent Number <span className="text-red-500">*</span></label>
-                  <Input value={form.indent_number} onChange={(e) => setForm({ ...form, indent_number: e.target.value })} placeholder="e.g. VPR/IN-001" />
+                  <Input
+                    value={form.indent_number}
+                    onChange={(e) => { setForm({ ...form, indent_number: e.target.value }); setErrors(p => ({ ...p, indent_number: undefined })); }}
+                    placeholder="e.g. VPR/IN-001"
+                    className={errorInputClass(errors.indent_number)}
+                  />
+                  <FieldError message={errors.indent_number} />
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">Godown <span className="text-slate-400 font-normal">(optional)</span></label>
@@ -455,13 +499,23 @@ const IndentModal = ({ isOpen, onClose, user, onSuccess, editingIndent, products
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">Vendor Name <span className="text-red-500">*</span></label>
-                  <Dropdown value={form.vendor_id} onValueChange={(v) => setForm({ ...form, vendor_id: v })}
+                  <Dropdown
+                    value={form.vendor_id}
+                    onValueChange={(v) => { setForm({ ...form, vendor_id: v }); setErrors(p => ({ ...p, vendor_id: undefined })); }}
                     options={vendorOptions} placeholder="Select vendor..." searchPlaceholder="Search vendors..." align="start"
+                    className={errorInputClass(errors.vendor_id)}
                     onAddNew={() => setVendorQuickAddOpen(true)} addNewLabel="+ Add New Vendor" />
+                  <FieldError message={errors.vendor_id} />
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">Expected Delivery Date <span className="text-red-500">*</span></label>
-                  <DatePicker value={form.expected_delivery_date} onChange={(e) => setForm({ ...form, expected_delivery_date: e.target.value })} placeholder="Select date..." />
+                  <DatePicker
+                    value={form.expected_delivery_date}
+                    onChange={(e) => { setForm({ ...form, expected_delivery_date: e.target.value }); setErrors(p => ({ ...p, expected_delivery_date: undefined })); }}
+                    placeholder="Select date..."
+                    className={errorInputClass(errors.expected_delivery_date)}
+                  />
+                  <FieldError message={errors.expected_delivery_date} />
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">Remarks</label>
@@ -474,13 +528,15 @@ const IndentModal = ({ isOpen, onClose, user, onSuccess, editingIndent, products
                 {form.items.length === 0 && (
                   <p className="text-xs text-slate-400 italic mb-2">No products added yet.</p>
                 )}
+                <FieldError message={errors.items} className="mb-2" />
                 <div className="space-y-3 max-h-72 overflow-y-auto pr-1 border border-slate-200/80 rounded-xl p-3 bg-slate-50/50">
                   {form.items.map((item, i) => {
                     const selectedProduct = allProducts.find(p => p.product_id === item.product_id);
                     const computedQty = getComputedQty(item, selectedProduct);
+                    const rowErr = errors.rowErrors?.[i] || {};
 
                     return (
-                      <div key={i} className="grid grid-cols-[repeat(16,minmax(0,1fr))] gap-2 items-end">
+                      <div key={i} className="grid grid-cols-[repeat(16,minmax(0,1fr))] gap-2 items-start">
                         {/* 1. Product (Group Name dropdown hidden; group_id auto-resolved & submitted in background) */}
                         <div className="col-span-7">
                           <label className="block text-xs font-medium text-slate-500 mb-1">
@@ -493,10 +549,11 @@ const IndentModal = ({ isOpen, onClose, user, onSuccess, editingIndent, products
                             placeholder="Select product..."
                             searchPlaceholder="Search products..."
                             align="start"
-                            className="w-full h-9 text-xs"
+                            className={`w-full h-9 text-xs ${errorInputClass(rowErr.product_id)}`}
                             onAddNew={() => { setQuickAddProductRow(i); setProductQuickAddOpen(true); }}
                             addNewLabel="+ Add New Product"
                           />
+                          <FieldError message={rowErr.product_id} />
                         </div>
 
                         {/* 3. Unit */}
@@ -522,8 +579,9 @@ const IndentModal = ({ isOpen, onClose, user, onSuccess, editingIndent, products
                             placeholder="0.00"
                             value={item.rate}
                             onChange={(e) => updateItem(i, 'rate', e.target.value)}
-                            className="h-9 text-xs"
+                            className={`h-9 text-xs ${errorInputClass(rowErr.rate)}`}
                           />
+                          <FieldError message={rowErr.rate} />
                         </div>
 
                         {/* 5. Qty */}
@@ -537,8 +595,9 @@ const IndentModal = ({ isOpen, onClose, user, onSuccess, editingIndent, products
                             placeholder="Qty"
                             value={getItemRawQty(item)}
                             onChange={(e) => handleQtyChange(i, e.target.value)}
-                            className="h-9 text-xs"
+                            className={`h-9 text-xs ${errorInputClass(rowErr.qty)}`}
                           />
+                          <FieldError message={rowErr.qty} />
                         </div>
 
                         {/* 6. Indent Qty */}
@@ -552,7 +611,7 @@ const IndentModal = ({ isOpen, onClose, user, onSuccess, editingIndent, products
                         </div>
 
                         {/* 7. Remove Button */}
-                        <div className="col-span-1 flex items-end pb-0.5 justify-center">
+                        <div className="col-span-1 flex items-end pt-6 pb-0.5 justify-center">
                           <button
                             type="button"
                             onClick={() => removeItem(i)}

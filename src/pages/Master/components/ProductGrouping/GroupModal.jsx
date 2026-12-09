@@ -5,6 +5,7 @@ import { getAllGroups, createGroup, updateGroup, deleteGroup, renameGroupBrandCa
 import { getAllProducts } from '../../../../services/masterService';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
+import { FieldError, errorInputClass } from '@/components/ui/field-error';
 import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, ModalTitle } from '@/components/ui/modal';
 import { canEditOrDelete } from '@/lib/permissions';
 import { useConfirm } from '@/hooks/useConfirm';
@@ -20,6 +21,7 @@ const GroupModal = ({ isOpen, onClose, user, onSuccess, editingGroup, onDelete }
   const [submitting, setSubmitting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [alreadyGroupedProductIds, setAlreadyGroupedProductIds] = useState(new Set());
+  const [errors, setErrors] = useState({});
 
   const isEditing = !!editingGroup;
   const canDeleteGroup = canEditOrDelete(user);
@@ -47,6 +49,7 @@ const GroupModal = ({ isOpen, onClose, user, onSuccess, editingGroup, onDelete }
 
   useEffect(() => {
     if (isOpen) {
+      setErrors({});
       loadProducts();
       loadGroupedProductIds();
       if (editingGroup) {
@@ -93,6 +96,7 @@ const GroupModal = ({ isOpen, onClose, user, onSuccess, editingGroup, onDelete }
   );
 
   const toggleProduct = (productId) => {
+    setErrors(prev => ({ ...prev, productIds: undefined }));
     setProductIds(prev =>
       prev.includes(productId)
         ? prev.filter(id => id !== productId)
@@ -104,9 +108,10 @@ const GroupModal = ({ isOpen, onClose, user, onSuccess, editingGroup, onDelete }
     e.preventDefault();
     if (isBrandCategoryGroup) {
       if (!brandName.trim()) {
-        toast.error('Brand name is required.');
+        setErrors({ brandName: 'Brand name is required.' });
         return;
       }
+      setErrors({});
       setSubmitting(true);
       try {
         const { updatedCount } = await renameGroupBrandCategory(editingGroup.group_id, {
@@ -122,14 +127,14 @@ const GroupModal = ({ isOpen, onClose, user, onSuccess, editingGroup, onDelete }
       setSubmitting(false);
       return;
     }
-    if (!groupName.trim()) {
-      toast.error('Group name is required.');
+    const nextErrors = {};
+    if (!groupName.trim()) nextErrors.groupName = 'Group name is required.';
+    if (!isEditing && productIds.length === 0) nextErrors.productIds = 'Select at least one product.';
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
       return;
     }
-    if (!isEditing && productIds.length === 0) {
-      toast.error('Select at least one product.');
-      return;
-    }
+    setErrors({});
     setSubmitting(true);
     try {
       if (isEditing) {
@@ -180,14 +185,20 @@ const GroupModal = ({ isOpen, onClose, user, onSuccess, editingGroup, onDelete }
             </h2>
           </ModalTitle>
         </ModalHeader>
-        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
+        <form onSubmit={handleSubmit} noValidate className="flex flex-col flex-1 min-h-0">
           <ModalBody>
             {isBrandCategoryGroup ? (
               <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-sm font-medium text-slate-700 mb-1">Brand Name</label>
-                    <Input value={brandName} onChange={(e) => setBrandName(e.target.value)} placeholder="e.g. AM" />
+                    <label className="block text-sm font-medium text-slate-700 mb-1">Brand Name <span className="text-red-500">*</span></label>
+                    <Input
+                      value={brandName}
+                      onChange={(e) => { setBrandName(e.target.value); setErrors(p => ({ ...p, brandName: undefined })); }}
+                      placeholder="e.g. AM"
+                      className={errorInputClass(errors.brandName)}
+                    />
+                    <FieldError message={errors.brandName} />
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-slate-700 mb-1">Category</label>
@@ -226,12 +237,14 @@ const GroupModal = ({ isOpen, onClose, user, onSuccess, editingGroup, onDelete }
               </div>
             ) : (
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Group Name</label>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Group Name <span className="text-red-500">*</span></label>
                 <Input
                   value={groupName}
-                  onChange={(e) => setGroupName(e.target.value)}
+                  onChange={(e) => { setGroupName(e.target.value); setErrors(p => ({ ...p, groupName: undefined })); }}
                   placeholder="e.g. AM BLK"
+                  className={errorInputClass(errors.groupName)}
                 />
+                <FieldError message={errors.groupName} />
               </div>
             )}
 
@@ -239,7 +252,7 @@ const GroupModal = ({ isOpen, onClose, user, onSuccess, editingGroup, onDelete }
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <label className="text-sm font-medium text-slate-700">
-                    Products ({productIds.length} selected)
+                    Products ({productIds.length} selected) <span className="text-red-500">*</span>
                   </label>
                 </div>
                 <div className="relative mb-2">
@@ -252,7 +265,7 @@ const GroupModal = ({ isOpen, onClose, user, onSuccess, editingGroup, onDelete }
                     onChange={(e) => setSearchTerm(e.target.value)}
                   />
                 </div>
-                <div className="max-h-48 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100">
+                <div className={`max-h-48 overflow-y-auto border rounded-lg divide-y divide-slate-100 ${errors.productIds ? 'border-red-500' : 'border-slate-200'}`}>
                   {alreadyGroupedProductIds.size > 0 && (
                     <p className="px-3 py-1.5 text-xs text-amber-600 bg-amber-50 border-b border-amber-200">
                       Products already in other groups are hidden.
@@ -280,6 +293,7 @@ const GroupModal = ({ isOpen, onClose, user, onSuccess, editingGroup, onDelete }
                     ))
                   )}
                 </div>
+                <FieldError message={errors.productIds} />
               </div>
             )}
           </ModalBody>

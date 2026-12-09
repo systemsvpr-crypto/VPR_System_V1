@@ -109,13 +109,13 @@ export const fetchImsRows = async () => {
   };
 
   for (const s of stockRows) {
-    if (!s.product_id || !s.godown_id) continue;
+    if (!s.product_id || !s.godown_id || !productMap.has(s.product_id)) continue;
     if (isTransporterGodown(s.godown_id)) continue;
     getGodownStats(s.product_id, s.godown_id).currentStock += Number(s.current_stock) || 0;
   }
 
   for (const t of dispatchTxns) {
-    if (!t.product_id || !t.godown_id) continue;
+    if (!t.product_id || !t.godown_id || !productMap.has(t.product_id)) continue;
     const s = getGodownStats(t.product_id, t.godown_id);
     s.dispatchedQty += Number(t.qty) || 0;
     const date = String(t.txn_date || '').slice(0, 10);
@@ -123,7 +123,7 @@ export const fetchImsRows = async () => {
   }
 
   for (const item of indentItems) {
-    if (!item.product_id) continue;
+    if (!item.product_id || !productMap.has(item.product_id)) continue;
     // Items still awaiting a godown pick (e.g. sitting in Vendor
     // Approval before approval, or a Reorder raised with "All Godowns")
     // have no approved_godown_id yet — bucket those under "Unassigned"

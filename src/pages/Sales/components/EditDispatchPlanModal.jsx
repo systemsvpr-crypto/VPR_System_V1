@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dropdown } from '@/components/ui/dropdown';
 import { DatePicker } from '@/components/ui/date-picker';
+import { FieldError, errorInputClass } from '@/components/ui/field-error';
 import { sanitizeQtyInput } from '@/lib/qty';
 import { saveDispatchPlan, calcKgLineAmount } from '../../../services/salesService';
 import { getStockBalance } from '../../../services/stockService';
@@ -21,8 +22,10 @@ const EditDispatchPlanModal = ({ isOpen, onClose, plan, godowns = [], user, onSu
   const [isSaving, setIsSaving] = useState(false);
   const [availableStock, setAvailableStock] = useState(null);
   const [stockLoading, setStockLoading] = useState(false);
+  const [errors, setErrors] = useState({});
 
   useEffect(() => {
+    setErrors({});
     if (plan && isOpen) {
       setDispatchDate(plan.dispatch_date || new Date().toISOString().split('T')[0]);
       setGodownId(plan.godown_id || '');
@@ -71,24 +74,21 @@ const EditDispatchPlanModal = ({ isOpen, onClose, plan, godowns = [], user, onSu
 
   const handleSubmit = async (e) => {
     e?.preventDefault();
+    const nextErrors = {};
     const parsedQty = parseFloat(quantity);
-    if (!parsedQty || parsedQty <= 0) {
-      toast.error('Please enter a valid dispatch quantity.');
-      return;
-    }
     const alreadyDispatched = Number(plan?.already_dispatched || 0);
-    if (alreadyDispatched > 0 && parsedQty < alreadyDispatched) {
-      toast.error(`Dispatch quantity cannot be less than already dispatched amount (${alreadyDispatched} ${unit.toUpperCase()}).`);
+    if (!parsedQty || parsedQty <= 0) {
+      nextErrors.quantity = 'Please enter a valid dispatch quantity.';
+    } else if (alreadyDispatched > 0 && parsedQty < alreadyDispatched) {
+      nextErrors.quantity = `Cannot be less than already dispatched (${alreadyDispatched} ${unit.toUpperCase()}).`;
+    }
+    if (!dispatchDate) nextErrors.dispatchDate = 'Please select a dispatch date.';
+    if (isCompleted && !godownId) nextErrors.godownId = 'Please select a godown.';
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
       return;
     }
-    if (!dispatchDate) {
-      toast.error('Please select a dispatch date.');
-      return;
-    }
-    if (isCompleted && !godownId) {
-      toast.error('Please select a godown.');
-      return;
-    }
+    setErrors({});
 
     setIsSaving(true);
     try {
@@ -142,7 +142,7 @@ const EditDispatchPlanModal = ({ isOpen, onClose, plan, godowns = [], user, onSu
           </div>
         </ModalHeader>
 
-        <form onSubmit={handleSubmit}>
+        <form onSubmit={handleSubmit} noValidate>
           <ModalBody className="space-y-4 py-4 text-xs">
             {/* Summary card */}
             <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1.5">
@@ -169,10 +169,11 @@ const EditDispatchPlanModal = ({ isOpen, onClose, plan, godowns = [], user, onSu
               </label>
               <DatePicker
                 value={dispatchDate}
-                onChange={(e) => setDispatchDate(e.target.value)}
+                onChange={(e) => { setDispatchDate(e.target.value); setErrors(p => ({ ...p, dispatchDate: undefined })); }}
                 placeholder="Select dispatch date..."
-                className="h-9 w-full"
+                className={`h-9 w-full ${errorInputClass(errors.dispatchDate)}`}
               />
+              <FieldError message={errors.dispatchDate} />
             </div>
 
             {/* Godown Selection (Only for completed dispatches where stock ledger was deducted) */}
@@ -183,11 +184,12 @@ const EditDispatchPlanModal = ({ isOpen, onClose, plan, godowns = [], user, onSu
                 </label>
                 <Dropdown
                   value={godownId}
-                  onValueChange={setGodownId}
+                  onValueChange={(v) => { setGodownId(v); setErrors(p => ({ ...p, godownId: undefined })); }}
                   options={activeGodownOptions}
                   placeholder="Select godown..."
-                  className="h-9 w-full"
+                  className={`h-9 w-full ${errorInputClass(errors.godownId)}`}
                 />
+                <FieldError message={errors.godownId} />
                 {godownId && (
                   <div className="text-[11px] text-slate-500 flex items-center justify-between pt-0.5">
                     <span>Available stock in selected godown:</span>
@@ -209,11 +211,11 @@ const EditDispatchPlanModal = ({ isOpen, onClose, plan, godowns = [], user, onSu
                   type="text"
                   inputMode="decimal"
                   value={quantity}
-                  onChange={(e) => setQuantity(sanitizeQtyInput(e.target.value))}
+                  onChange={(e) => { setQuantity(sanitizeQtyInput(e.target.value)); setErrors(p => ({ ...p, quantity: undefined })); }}
                   placeholder="0.00"
-                  className="h-9"
-                  required
+                  className={`h-9 ${errorInputClass(errors.quantity)}`}
                 />
+                <FieldError message={errors.quantity} />
               </div>
 
               <div className="space-y-1">

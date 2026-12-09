@@ -66,7 +66,8 @@ const fetchProductsForItems = async (items = []) => {
   const { data } = await supabase
     .from('products')
     .select('product_id, name, unit, mux')
-    .in('product_id', ids);
+    .in('product_id', ids)
+    .in('is_deleted', [true, false]);
   const map = {};
   (data || []).forEach(p => { map[p.product_id] = p; });
   return map;
@@ -955,7 +956,7 @@ export const saveDispatchPlan = async ({ plan_id, order_item_id, quantity, unit,
   if (!item) throw new Error('Order item not found.');
   const product_id = item.product_id;
 
-  const { data: product } = await supabase.from('products').select('allow_negative_stock').eq('product_id', product_id).single();
+  const { data: product } = await supabase.from('products').select('allow_negative_stock').eq('product_id', product_id).in('is_deleted', [true, false]).maybeSingle();
 
   const getTodayLocal = () => {
     const d = new Date();
@@ -1256,6 +1257,7 @@ export const updatePendingDispatchOrderItem = async ({
         .from('products')
         .select('product_id, name, unit, mux')
         .eq('product_id', product_id)
+        .in('is_deleted', [true, false])
         .maybeSingle();
       targetProd = prodRow;
     }
@@ -1623,7 +1625,7 @@ export const completeDispatchWithStockOut = async ({ plan_id, product_id, godown
 
   const [{ data: stockRow }, { data: product }] = await Promise.all([
     supabase.from('godown_stock').select('current_stock').eq('product_id', product_id).eq('godown_id', godown_id).maybeSingle(),
-    supabase.from('products').select('allow_negative_stock').eq('product_id', product_id).maybeSingle(),
+    supabase.from('products').select('allow_negative_stock').eq('product_id', product_id).in('is_deleted', [true, false]).maybeSingle(),
   ]);
   const reservedHere = reservedTxns
     .filter(t => t.godown_id === godown_id)

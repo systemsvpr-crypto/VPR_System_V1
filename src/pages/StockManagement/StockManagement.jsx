@@ -38,6 +38,7 @@ const ACTIONS = [
   { id: 'factory-in', label: 'Godown in', icon: Factory, color: 'bg-blue-50 text-blue-600 border-blue-200' },
   { id: 'production', label: 'Production', icon: PackagePlus, color: 'bg-indigo-50 text-indigo-600 border-indigo-200' },
   { id: 'transfer', label: 'Transfer Stock', icon: ArrowLeftRight, color: 'bg-amber-50 text-amber-600 border-amber-200' },
+  { id: 'product-transfer', label: 'Product Transfer', icon: Package, color: 'bg-emerald-50 text-emerald-600 border-emerald-200' },
   { id: 'dispatch', label: 'Dispatch Out', icon: Truck, color: 'bg-rose-50 text-rose-600 border-rose-200' },
 ];
 
@@ -199,9 +200,13 @@ const StockManagement = () => {
       if (txn.txn_type === 'TRANSFER_OUT') {
         editTxn.from_godown_id = txn.godown_id;
         editTxn.to_godown_id = pair?.godown_id || '';
+        editTxn.from_product_id = txn.product_id;
+        editTxn.to_product_id = pair?.product_id || txn.product_id;
       } else {
         editTxn.from_godown_id = pair?.godown_id || '';
         editTxn.to_godown_id = txn.godown_id;
+        editTxn.from_product_id = pair?.product_id || txn.product_id;
+        editTxn.to_product_id = txn.product_id;
       }
       editTxn.pair = pair;
     }
@@ -213,10 +218,6 @@ const StockManagement = () => {
   };
 
   const handleDeleteClick = (txn) => {
-    if (!canEditOrDelete(user)) {
-      toast.error('Permission denied. Only Admins can delete transactions.');
-      return;
-    }
     setDeletingTransaction(txn);
   };
 
@@ -337,7 +338,7 @@ const StockManagement = () => {
     <div className="flex flex-col gap-6 shrink-0 pb-2">
 
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 shrink-0">
+      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4 shrink-0">
         {ACTIONS.map(action => (
           <button key={action.id} onClick={() => setActiveModal(activeModal === action.id ? null : action.id)}
             className={`flex items-center gap-3 p-4 rounded-xl border-2 transition-all ${
@@ -392,7 +393,7 @@ const StockManagement = () => {
             </button>
           </div>
         </div>
-        {userCanEdit && selectedTransactions.length > 0 && (
+        {selectedTransactions.length > 0 && (
           <div className="px-5 py-2.5 bg-blue-50/80 border-b border-blue-100 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-xs font-medium text-slate-700">
               <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-primary text-white font-semibold">
@@ -446,7 +447,8 @@ const StockManagement = () => {
         products={products} godowns={godowns} productStockMap={productStockMap} user={user} onSuccess={handleSuccess}
         onImportProducts={(product) => setProducts(prev => [...prev, product])}
         editingTransaction={editingTransaction?.txn_type === 'PRODUCTION_IN' ? editingTransaction : null} />
-      <TransferModal isOpen={activeModal === 'transfer'} onClose={handleCloseModal}
+      <TransferModal isOpen={activeModal === 'transfer' || activeModal === 'product-transfer'} onClose={handleCloseModal}
+        initialMode={activeModal === 'product-transfer' ? 'product' : 'godown'}
         products={products} godowns={godowns} productStockMap={productStockMap} user={user} onSuccess={handleSuccess}
         editingTransaction={editingTransaction?.pair_id ? editingTransaction : null} />
       <DispatchModal isOpen={activeModal === 'dispatch'} onClose={handleCloseModal}

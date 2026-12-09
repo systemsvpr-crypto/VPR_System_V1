@@ -198,7 +198,8 @@ export const createIndent = async ({ indent_date, indent_number, godown_id, vend
     const { data: prods } = await supabase
       .from('products')
       .select('product_id, group_id')
-      .in('product_id', missingGroupProductIds);
+      .in('product_id', missingGroupProductIds)
+      .in('is_deleted', [true, false]);
     (prods || []).forEach(p => {
       if (p.product_id && p.group_id) {
         productGroupMap[p.product_id] = p.group_id;
@@ -313,7 +314,8 @@ export const updateIndent = async (indent_id, { indent_date, indent_number, godo
     const { data: prods } = await supabase
       .from('products')
       .select('product_id, group_id')
-      .in('product_id', missingUpdGroupProductIds);
+      .in('product_id', missingUpdGroupProductIds)
+      .in('is_deleted', [true, false]);
     (prods || []).forEach(p => {
       if (p.product_id && p.group_id) {
         updProductGroupMap[p.product_id] = p.group_id;
@@ -2475,7 +2477,7 @@ export const updatePendingDeliveryRowInfo = async ({ item_id, indent_id, indent_
     // The item's group follows its product — a stale group_id would label
     // the product under the old group (e.g. in the delivery WhatsApp).
     const { data: product, error } = await supabase
-      .from('products').select('group_id').eq('product_id', product_id).maybeSingle();
+      .from('products').select('group_id').eq('product_id', product_id).in('is_deleted', [true, false]).maybeSingle();
     if (error) throw error;
     if (product?.group_id) itemFields.group_id = product.group_id;
   }

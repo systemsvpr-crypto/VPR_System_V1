@@ -28,9 +28,14 @@ const DeleteConfirmModal = ({ isOpen, onClose, transaction, onConfirm, loading, 
       setImpactStatus('loading');
       try {
         const results = await getVoidTransactionImpact(transaction);
+        const distinctProductIds = new Set(results.map(r => r.productId).filter(Boolean));
+        const showProductPerLeg = distinctProductIds.size > 1;
         const enriched = results.map(r => ({
           ...r,
           godownName: godowns?.find(g => g.godown_id === r.godownId)?.name || '-',
+          ...(showProductPerLeg ? {
+            productName: products?.find(p => p.product_id === r.productId)?.name || '-',
+          } : {}),
         }));
         setImpactData(enriched);
         setImpactStatus('done');

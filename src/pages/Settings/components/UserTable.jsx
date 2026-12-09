@@ -42,7 +42,7 @@ const UserRow = ({ user, onEdit, onView, onManageAccess }) => {
           <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] uppercase font-semibold bg-blue-50 text-blue-700 border border-blue-100">
             {user.role || '-'}
           </span>
-          <span className="text-xs text-slate-500 font-medium whitespace-nowrap">{user.designation || '-'}</span>
+          <span className="text-xs text-slate-500 font-medium whitespace-nowrap">{[user.designation, user.department].filter(Boolean).join(' · ') || '-'}</span>
         </div>
       </td>
       <td className="px-4 py-3 text-center">

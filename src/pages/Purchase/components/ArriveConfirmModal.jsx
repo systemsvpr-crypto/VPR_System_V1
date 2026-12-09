@@ -3,6 +3,7 @@ import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, ModalTitle } 
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { DatePicker } from '@/components/ui/date-picker';
+import { FieldError, errorInputClass } from '@/components/ui/field-error';
 import { CheckCircle2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { sanitizeQtyInput } from '@/lib/qty';
@@ -22,8 +23,10 @@ const ArriveConfirmModal = ({ isOpen, onClose, delivery, onConfirm }) => {
   const [qty, setQty] = useState('');
   const [date, setDate] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [errors, setErrors] = useState({});
 
   useEffect(() => {
+    setErrors({});
     if (isOpen && delivery) {
       setQty(String(delivery.received_quantity || ''));
       setDate(delivery.delivery_date ? delivery.delivery_date.split('T')[0] : '');
@@ -33,20 +36,21 @@ const ArriveConfirmModal = ({ isOpen, onClose, delivery, onConfirm }) => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     const parsedQty = Number(qty);
-    if (!qty || parsedQty <= 0) {
-      toast.error('Please enter a valid quantity.');
-      return;
-    }
+    const nextErrors = {};
+    if (!qty || parsedQty <= 0) nextErrors.qty = 'Please enter a valid quantity.';
     if (!date) {
-      toast.error('Please select a lifting date.');
+      nextErrors.date = 'Please select a lifting date.';
+    } else {
+      const today = getTodayLocalString();
+      if (date.slice(0, 10) > today) {
+        nextErrors.date = 'Lifting date cannot be a future date when marking as Arrived.';
+      }
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
       return;
     }
-
-    const today = getTodayLocalString();
-    if (date.slice(0, 10) > today) {
-      toast.error('Lifting date cannot be a future date when marking as Arrived.');
-      return;
-    }
+    setErrors({});
 
     setSubmitting(true);
     try {
@@ -73,7 +77,7 @@ const ArriveConfirmModal = ({ isOpen, onClose, delivery, onConfirm }) => {
           </div>
         </ModalHeader>
 
-        <form onSubmit={handleSubmit}>
+        <form onSubmit={handleSubmit} noValidate>
           <ModalBody className="flex flex-col gap-4">
             <p className="text-xs text-slate-500 leading-relaxed">
               Confirming arrival for lift <strong className="text-teal-700">{delivery.lifting_number}</strong>. This will finalize the status to <strong>Arrived</strong> and update the stock directly.
@@ -98,10 +102,11 @@ const ArriveConfirmModal = ({ isOpen, onClose, delivery, onConfirm }) => {
                 name="delivery_date"
                 placeholder="Select date"
                 value={date}
-                onChange={(val) => setDate(val.target ? val.target.value : val)}
-                required
+                onChange={(val) => { setDate(val.target ? val.target.value : val); setErrors(p => ({ ...p, date: undefined })); }}
+                className={errorInputClass(errors.date)}
                 calendarProps={{ disabled: { after: getEndOfToday() } }}
               />
+              <FieldError message={errors.date} />
             </div>
 
             <div>
@@ -112,12 +117,12 @@ const ArriveConfirmModal = ({ isOpen, onClose, delivery, onConfirm }) => {
                 type="number"
                 step="0.01"
                 min="1"
-                required
                 value={qty}
-                onChange={(e) => setQty(sanitizeQtyInput(e.target.value))}
+                onChange={(e) => { setQty(sanitizeQtyInput(e.target.value)); setErrors(p => ({ ...p, qty: undefined })); }}
                 placeholder="Enter actual received quantity"
-                className="text-xs"
+                className={`text-xs ${errorInputClass(errors.qty)}`}
               />
+              <FieldError message={errors.qty} />
             </div>
           </ModalBody>
 
@@ -125,7 +130,7 @@ const ArriveConfirmModal = ({ isOpen, onClose, delivery, onConfirm }) => {
             <Button variant="outline" size="sm" type="button" onClick={onClose} disabled={submitting}>
               Cancel
             </Button>
-            <Button size="sm" type="submit" disabled={submitting || !qty || !date} className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1.5 border-none shadow-sm">
+            <Button size="sm" type="submit" disabled={submitting} className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1.5 border-none shadow-sm">
               {submitting ? (
                 <div className="animate-spin rounded-full h-4 w-4 border-t-2 border-b-2 border-white" />
               ) : (

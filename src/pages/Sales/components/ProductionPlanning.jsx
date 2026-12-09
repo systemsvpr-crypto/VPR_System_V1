@@ -556,7 +556,7 @@ const ProductionPlanning = ({ godowns = [], products: propProducts = [], user, o
     (godowns || []).filter(g => isMultiProductGodown(g)).map(g => g.godown_id)
   ), [godowns]);
 
-  // Darba, DP, Dusera, PP read from godown_products; other godowns keep using products.godown_id
+  // Darba, DP, Dusera, PP Godown, PP FACTORY read from godown_products; other godowns keep using products.godown_id
   const productGodownMap = useMemo(() => {
     const map = new Map();
     const add = (productId, godownId) => {
