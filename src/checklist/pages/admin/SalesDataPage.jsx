@@ -32,6 +32,8 @@ export default function AccountDataPage({
   const [showHistory, setShowHistory] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [successMessage, setSuccessMessage] = useState("");
+  const [viewTab, setViewTab] = useState("all"); // all | today | overdue | upcoming
+  const [freqFilter, setFreqFilter] = useState("all"); // all | daily | weekly | monthly | other
 
   // Pagination
   const [currentPagePending, setCurrentPagePending] = useState(1);
@@ -169,7 +171,22 @@ export default function AccountDataPage({
     }
   };
 
-  const filteredData = useMemo(() => {
+  const getBucket = (item) => {
+    const d = new Date(item.planned_date || item.task_start_date);
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    const end = new Date();
+    end.setHours(23, 59, 59, 999);
+    if (d.getTime() > end.getTime()) return "upcoming";
+    if (d.getTime() >= start.getTime()) return "today";
+    return "overdue";
+  };
+  const getFreqGroup = (item) => {
+    const f = String(item.frequency || "").trim().toLowerCase();
+    return ["daily", "weekly", "monthly"].includes(f) ? f : "other";
+  };
+
+  const baseData = useMemo(() => {
     let rawData = showHistory ? history : checklist;
     if (searchTerm) {
       const lower = searchTerm.toLowerCase();
@@ -184,6 +201,12 @@ export default function AccountDataPage({
     }
 
     if (showHistory) return rawData;
+
+    // Checklist tasks are never shown for a Sunday.
+    rawData = rawData.filter(
+      (item) =>
+        new Date(item.planned_date || item.task_start_date).getDay() !== 0,
+    );
 
     // --- Smart Pending Logic (Deduplication) ---
     const seen = new Set();
@@ -216,6 +239,30 @@ export default function AccountDataPage({
       return true;
     });
   }, [checklist, history, searchTerm, showHistory, departmentFilter]);
+
+  const tabCounts = useMemo(() => {
+    const c = { all: baseData.length, today: 0, overdue: 0, upcoming: 0 };
+    if (!showHistory) baseData.forEach((i) => { c[getBucket(i)]++; });
+    return c;
+  }, [baseData, showHistory]);
+
+  const freqCounts = useMemo(() => {
+    const c = { all: 0, daily: 0, weekly: 0, monthly: 0, other: 0 };
+    if (showHistory) return c;
+    baseData
+      .filter((i) => viewTab === "all" || getBucket(i) === viewTab)
+      .forEach((i) => { c.all++; c[getFreqGroup(i)]++; });
+    return c;
+  }, [baseData, viewTab, showHistory]);
+
+  const filteredData = useMemo(() => {
+    if (showHistory) return baseData;
+    return baseData.filter(
+      (i) =>
+        (viewTab === "all" || getBucket(i) === viewTab) &&
+        (freqFilter === "all" || getFreqGroup(i) === freqFilter),
+    );
+  }, [baseData, viewTab, freqFilter, showHistory]);
 
   // Infinite Scroll
   const tableRef = useRef(null);
@@ -308,6 +355,56 @@ export default function AccountDataPage({
           </div>
         </div>
       </div>
+
+      {!showHistory && (
+        <div className="flex flex-col gap-2 flex-shrink-0">
+          <div className="flex flex-wrap gap-2">
+            {[
+              ["all", "All"],
+              ["today", "Today"],
+              ["overdue", "Overdue"],
+              ["upcoming", "Upcoming"],
+            ].map(([key, label]) => (
+              <button
+                key={key}
+                onClick={() => setViewTab(key)}
+                className={`px-3 py-1 text-xs font-semibold rounded-full border transition-colors ${
+                  viewTab === key
+                    ? key === "overdue"
+                      ? "bg-red-600 text-white border-red-600"
+                      : "bg-blue-600 text-white border-blue-600"
+                    : key === "overdue"
+                      ? "bg-white text-red-600 border-red-200 hover:bg-red-50"
+                      : "bg-white text-gray-600 border-gray-200 hover:bg-gray-50"
+                }`}
+              >
+                {label} ({tabCounts[key]})
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {[
+              ["all", "All frequencies"],
+              ["daily", "Daily"],
+              ["weekly", "Weekly"],
+              ["monthly", "Monthly"],
+              ["other", "Other"],
+            ].map(([key, label]) => (
+              <button
+                key={key}
+                onClick={() => setFreqFilter(key)}
+                className={`px-2.5 py-0.5 text-xs font-medium rounded-md border transition-colors ${
+                  freqFilter === key
+                    ? "bg-gray-800 text-white border-gray-800"
+                    : "bg-white text-gray-600 border-gray-200 hover:bg-gray-50"
+                }`}
+              >
+                {label} ({freqCounts[key]})
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {successMessage && (
         <div className="bg-green-50 border border-green-200 text-green-700 px-4 py-2 rounded-md flex items-center justify-between text-sm flex-shrink-0 animate-fade-in">
@@ -420,7 +517,7 @@ export default function AccountDataPage({
                       )}
                     </td>
                     <td className="px-3 py-4 text-sm font-medium text-gray-900 whitespace-nowrap align-top">
-                      #{item.id}
+                      #{item.template_id ?? item.id}
                     </td>
                     <td className="px-3 py-4 text-sm text-gray-600 whitespace-nowrap align-top">
                       {item.department || "-"}
@@ -458,7 +555,9 @@ export default function AccountDataPage({
                             ? "bg-blue-50 text-blue-700 border-blue-100"
                             : item.frequency === "weekly"
                               ? "bg-green-50 text-green-700 border-green-100"
-                              : "bg-gray-50 text-gray-600 border-gray-100"
+                              : item.frequency === "monthly"
+                                ? "bg-purple-50 text-purple-700 border-purple-100"
+                                : "bg-gray-50 text-gray-600 border-gray-100"
                         }`}
                       >
                         {item.frequency}

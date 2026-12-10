@@ -998,7 +998,7 @@ const Master = () => {
       </div>
 
       <ProductModal isOpen={productModalOpen} onClose={handleCloseProductModal}
-        godowns={filterGodowns} groups={filterGroups} products={[]} user={user} onSuccess={refreshAfterMutation} editingProduct={editingProduct} />
+        godowns={filterGodowns} groups={filterGroups} products={[]} user={user} onSuccess={refreshAfterMutation} editingProduct={editingProduct} currentStock={editingProduct ? (stockMap[editingProduct.product_id] || []) : []} />
       <GodownModal isOpen={godownModalOpen} onClose={handleCloseGodownModal}
         onSuccess={refreshAfterMutation} editingGodown={editingGodown} products={[]} allGodowns={filterGodowns} user={user} />
       <BulkImportModal isOpen={importModalOpen} onClose={() => setImportModalOpen(false)}

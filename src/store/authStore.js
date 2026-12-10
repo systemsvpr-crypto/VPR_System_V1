@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
+import { logLogin, logLogout } from '../services/userActivityService';
 
 export const SESSION_EXPIRY_MS = 15 * 60 * 1000; // 15 minutes
 export const AUTH_STORAGE_KEY = 'vpr-systems';
@@ -97,6 +98,7 @@ const useAuthStore = create(
           loginAt: now,
           expiresAt: now + SESSION_EXPIRY_MS,
         });
+        logLogin(cleanUser?.user_id);
       },
 
       updateUser: (userObj) => {
@@ -135,6 +137,14 @@ const useAuthStore = create(
       },
 
       logout: () => {
+        // Record the logout in user_daily_activity. A session past its expiry
+        // is the 15-min inactivity logout: it ended at expiresAt, not now
+        // (the tab may have been asleep or reopened later).
+        const { user: prevUser, expiresAt: prevExpiresAt } = get();
+        if (prevUser?.user_id) {
+          const expired = typeof prevExpiresAt === 'number' && Date.now() >= prevExpiresAt;
+          logLogout(prevUser.user_id, expired ? { auto: true, at: prevExpiresAt } : { auto: false });
+        }
         set({
           isAuthenticated: false,
           user: null,

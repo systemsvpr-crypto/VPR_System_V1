@@ -264,6 +264,7 @@ export const fetchImsRows = async () => {
       packagingSize: getPackagingSize(prod),
       leadTime: prod?.lead_time ?? '',
       safetyFactor: prod?.safety_factor ?? '',
+      avgDailyConsumption: prod?.avg_daily_consumption ?? '',
       stats: statsArray,
     };
   }).sort((a, b) => a.productName.localeCompare(b.productName));
@@ -273,7 +274,7 @@ export const fetchImsRows = async () => {
 
 // Sums a row's per-godown stats (all of them, or just `stats` passed in)
 // into one set of totals, plus AVG Daily Consumption.
-export const sumImsStats = (stats) => {
+export const sumImsStats = (stats, manualAvg) => {
   const totals = EMPTY_TOTALS();
   for (const st of stats) {
     totals.dispatchedQty += st.dispatchedQty || 0;
@@ -295,5 +296,8 @@ export const sumImsStats = (stats) => {
       totals.earliestExpectedReceivingDate = st.earliestExpectedReceivingDate;
     }
   }
-  return { ...totals, avgDispatch: getAvgDispatch(totals.dispatchedQty, totals.firstDispatchDate) };
+  // A manually entered AVG Daily Consumption (product master) wins over the
+  // figure calculated from dispatches.
+  const hasManual = manualAvg !== '' && manualAvg != null && !isNaN(Number(manualAvg));
+  return { ...totals, avgDispatch: hasManual ? Number(manualAvg) : getAvgDispatch(totals.dispatchedQty, totals.firstDispatchDate) };
 };

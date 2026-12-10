@@ -75,7 +75,7 @@ const ProductImsModal = ({ product, onClose }) => {
     return () => { cancelled = true; };
   }, [product?.productId]);
 
-  const totals = row ? sumImsStats(row.stats) : null;
+  const totals = row ? sumImsStats(row.stats, row.avgDailyConsumption) : null;
   const maxLevel = row ? getMaxLevel(row.leadTime, row.safetyFactor, totals.avgDispatch) : null;
   const stockLevel = totals ? getStockLevel(totals.currentStock, maxLevel) : 'neutral';
   const unit = row?.unit && row.unit !== '—' ? String(row.unit).toUpperCase() : '';

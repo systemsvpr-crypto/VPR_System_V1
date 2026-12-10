@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import useAuthStore from '../store/authStore';
+import useAuthStore, { SESSION_EXPIRY_MS } from '../store/authStore';
+import { logHeartbeat, HEARTBEAT_INTERVAL_MS } from '../services/userActivityService';
 
 const ACTIVITY_REFRESH_THROTTLE_MS = 15 * 1000;
 const EXPIRY_POLL_INTERVAL_MS = 15 * 1000;
@@ -26,6 +27,24 @@ const SessionManager = () => {
       navigate('/login', { replace: true });
     }
   };
+
+  // Active-time heartbeat for user_daily_activity: every minute, count that
+  // minute as worked only if the tab is visible and the user did something in
+  // it recently. Activity refreshes expiresAt (throttled to 15s), so the last
+  // activity moment is expiresAt - SESSION_EXPIRY_MS.
+  const userId = user?.user_id;
+  useEffect(() => {
+    if (!isAuthenticated || !userId) return;
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
+      const { isAuthenticated: auth, expiresAt: exp } = useAuthStore.getState();
+      if (!auth || typeof exp !== 'number' || Date.now() >= exp) return;
+      const lastActivityAt = exp - SESSION_EXPIRY_MS;
+      if (Date.now() - lastActivityAt > HEARTBEAT_INTERVAL_MS + ACTIVITY_REFRESH_THROTTLE_MS) return;
+      logHeartbeat(userId);
+    }, HEARTBEAT_INTERVAL_MS);
+    return () => window.clearInterval(intervalId);
+  }, [isAuthenticated, userId]);
 
   useEffect(() => {
     if (!isAuthenticated || !user) return;

@@ -24,7 +24,24 @@ const splitList = (value) =>
 
 const userDepartments = (u) => splitList(u.department || u.user_access);
 
-const fetchActiveUsers = async () => {
+// VPR keeps each person's department on `users.department`, while the
+// checklist view only exposes `checklist_user_profiles.department` (often empty).
+// Fill the gap so doers show up under the department set in Settings → Users.
+const withVprDepartment = async (rows) => {
+  try {
+    const { data } = await supabase.from("users").select("user_id, department");
+    const byId = new Map((data || []).map((u) => [u.user_id, u.department]));
+    return rows.map((u) =>
+      String(u.department || "").trim() || !byId.get(u.vpr_user_id)
+        ? u
+        : { ...u, department: byId.get(u.vpr_user_id) },
+    );
+  } catch (_) {
+    return rows;
+  }
+};
+
+export const fetchActiveUsers = async () => {
   // "*" because the doer records feed the assign forms' leave/HOD filters
   // (status, leave_date, leave_end_date, reported_by, can_self_assign, …).
   try {
@@ -36,8 +53,10 @@ const fetchActiveUsers = async () => {
       console.warn("Checklist assignTaskApi fetchActiveUsers warning:", error?.message || error);
       return [];
     }
-    return (data || []).filter(
-      (u) => u.user_name && String(u.status || "").toLowerCase() !== "inactive",
+    return withVprDepartment(
+      (data || []).filter(
+        (u) => u.user_name && String(u.status || "").toLowerCase() !== "inactive",
+      ),
     );
   } catch (err) {
     console.warn("Checklist assignTaskApi fetchActiveUsers exception:", err?.message || err);
@@ -56,13 +75,25 @@ export const fetchUniqueDepartmentDataApi = async () => {
       if (!seen.has(key)) seen.set(key, { department: dep });
     };
 
-    // Fetch from checklist_departments master list
-    const { data: depts, error: deptErr } = await supabase
+    // Checklist master list (Settings → Departments)
+    const { data: depts } = await supabase
       .from("checklist_departments")
       .select("department")
       .order("department", { ascending: true });
-    if (deptErr) throw deptErr;
     (depts || []).forEach((d) => add(d.department));
+
+    // VPR departments master (Settings → Departments in the main app)
+    const { data: vprDepts } = await supabase
+      .from("departments")
+      .select("name, is_active");
+    (vprDepts || [])
+      .filter((d) => d.is_active !== false)
+      .forEach((d) => add(d.name));
+
+    // Departments people actually work in
+    (await fetchActiveUsers()).forEach((u) =>
+      userDepartments(u).forEach(add),
+    );
 
     return [...seen.values()].sort((a, b) =>
       a.department.localeCompare(b.department),
@@ -217,6 +248,47 @@ export const insertTasksApi = async ({ tasks = [], table = null } = {}) => {
       if (error) throw new Error(error.message || `Failed to insert ${target} tasks`);
       inserted.push(...(data || []));
     }
+  }
+  return inserted;
+};
+
+// Writes one checklist_templates row (the recurring rule) per imported series.
+// `rules`: [{ description, department, givenBy, doer, frequency (db key),
+//   startDate: Date, endDate: Date|null, time, duration, priority,
+//   enableReminders, requireAttachment }]
+// Weekday / day-of-month come from the planned start date.
+export const insertChecklistTemplatesApi = async (rules = []) => {
+  const ymd = (d) => {
+    const x = new Date(d);
+    return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
+  };
+  const rows = (rules || []).map((r) => {
+    const start = new Date(r.startDate);
+    const f = r.frequency;
+    return {
+      description: r.description,
+      department: r.department || null,
+      given_by: r.givenBy || null,
+      doer: r.doer,
+      frequency: f,
+      weekday: f === "weekly" || f === "fortnight" ? start.getDay() : null,
+      day_of_month: ["monthly", "quarterly", "half-yearly", "yearly"].includes(f)
+        ? start.getDate()
+        : null,
+      start_date: ymd(start),
+      end_date: r.endDate ? ymd(r.endDate) : null,
+      due_time: r.time || null,
+      duration: r.duration || null,
+      priority: r.priority || null,
+      enable_reminder: !!r.enableReminders,
+      require_attachment: !!r.requireAttachment,
+    };
+  });
+  const inserted = [];
+  for (const part of chunk(rows, 100)) {
+    const { data, error } = await supabase.from("checklist_templates").insert(part).select();
+    if (error) throw new Error(error.message || "Failed to insert checklist templates");
+    inserted.push(...(data || []));
   }
   return inserted;
 };

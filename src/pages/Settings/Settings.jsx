@@ -18,6 +18,7 @@ import {
 const DEPARTMENT_API = { fetch: fetchDepartments, create: createDepartment, update: updateDepartment, remove: deleteDepartment };
 const DESIGNATION_API = { fetch: fetchDesignations, create: createDesignation, update: updateDesignation, remove: deleteDesignation };
 import PageAccessManager from './components/PageAccessManager';
+import UserActivityReport from './components/UserActivityReport';
 import DataTable from '@/components/DataTable';
 import useAuthStore from '../../store/authStore';
 import { canEditOrDelete } from '../../lib/permissions';
@@ -28,6 +29,7 @@ const SETTINGS_TABS = [
   { id: 'page-access', label: 'Page Access Management' },
   { id: 'departments', label: 'Departments' },
   { id: 'designations', label: 'Designations' },
+  { id: 'user-activity', label: 'User Activity' },
 ];
 
 const Settings = () => {
@@ -204,6 +206,8 @@ const Settings = () => {
         </div>
       ) : activeTab === 'departments' ? (
         <MasterListManager key="department" noun="Department" icon={Building2} api={DEPARTMENT_API} />
+      ) : activeTab === 'user-activity' ? (
+        <UserActivityReport />
       ) : activeTab === 'designations' ? (
         <MasterListManager key="designation" noun="Designation" icon={BadgeCheck} api={DESIGNATION_API} />
       ) : (

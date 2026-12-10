@@ -15,8 +15,12 @@ import Papa from "papaparse";
 import supabase from "../SupabaseClient";
 import { useDispatch } from "react-redux";
 import { assignTaskInTable } from "../redux/slice/assignTaskSlice";
-import { fetchUniqueGivenByDataApi } from "../redux/api/assignTaskApi";
-import { fetchDepartmentsOnlyApi } from "../redux/api/settingApi";
+import {
+  fetchUniqueGivenByDataApi,
+  fetchUniqueDepartmentDataApi,
+  fetchActiveUsers,
+  insertChecklistTemplatesApi,
+} from "../redux/api/assignTaskApi";
 import { sendTaskAssignmentNotification } from "../services/whatsappService";
 import { normalizePriority, PRIORITY_LEVELS } from "../utils/taskPriority";
 
@@ -55,6 +59,46 @@ const freqMap = {
   "End of 4rth week": "end-of-4rth-week",
 };
 
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const ordinal = (n) => {
+  const v = n % 100;
+  if (v >= 11 && v <= 13) return `${n}th`;
+  return `${n}${["th", "st", "nd", "rd"][n % 10 > 3 ? 0 : n % 10]}`;
+};
+
+// Human-readable repeat rule for the preview (which day / date it falls on).
+const describeSchedule = (frequency, date) => {
+  const d = date instanceof Date ? date : new Date(date);
+  if (isNaN(d.getTime())) return "-";
+  const day = WEEKDAYS[d.getDay()];
+  const dom = ordinal(d.getDate());
+  switch (freqMap[frequency] || "one-time") {
+    case "daily":
+      return "Every working day";
+    case "alternate-day":
+      return "Every alternate day";
+    case "weekly":
+      return `Every ${day}`;
+    case "fortnight":
+      return `Every 2 weeks on ${day}`;
+    case "monthly":
+      return `${dom} of every month`;
+    case "quarterly":
+      return `${dom} of every 3rd month`;
+    case "half-yearly":
+      return `${dom} of every 6th month`;
+    case "yearly":
+      return `Every year on ${d.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`;
+    case "end-of-1st-week":
+    case "end-of-2nd-week":
+    case "end-of-3rd-week":
+    case "end-of-4rth-week":
+      return `${frequency} of every month (${day})`;
+    default:
+      return `Once on ${d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`;
+  }
+};
+
 export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
   const dispatch = useDispatch();
   const fileInputRef = useRef(null);
@@ -91,35 +135,11 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
   const fetchValidationData = async () => {
     setLoadingDb(true);
     try {
-      // 1. Fetch Users — same rules as the assign forms: everyone not inactive
-      const { data: allUsers } = await supabase
-        .from("checklist_users")
-        .select("*");
-      const usersData = (allUsers || []).filter(
-        (u) =>
-          u.user_name && String(u.status || "").toLowerCase() !== "inactive",
-      );
-
-      // Departments = Settings master list + every department users work in
-      // (comma-separated lists are split, "department" preferred over user_access)
-      const deptSet = new Map();
-      const addDept = (d) => {
-        const v = String(d || "").trim();
-        if (v && !deptSet.has(v.toLowerCase())) deptSet.set(v.toLowerCase(), v);
-      };
-      // Same loader the Settings → Departments screen uses (paginated).
-      try {
-        const { names } = await fetchDepartmentsOnlyApi();
-        (names || []).forEach(addDept);
-      } catch (e) {
-        console.error("Bulk import: departments load failed", e);
-      }
-      usersData.forEach((u) =>
-        String(u.department || u.user_access || "")
-          .split(/[,;/|]/)
-          .forEach(addDept),
-      );
-      const uniqueDepts = [...deptSet.values()].sort();
+      // 1. Users + departments: exactly what the Assign Task form uses
+      const usersData = await fetchActiveUsers();
+      const uniqueDepts = (await fetchUniqueDepartmentDataApi())
+        .map((d) => d.department)
+        .sort();
 
       setDbUsers(usersData);
       setDbDepartments(uniqueDepts);
@@ -775,7 +795,9 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
       return dayNames[d.getDay()] === dayOff.toLowerCase().trim();
     };
 
-    const isExcludedDay = (d) => isHoliday(d) || !isWorkingDay(d) || isDayOff(d);
+    // Checklist tasks never run on Sundays, holidays or the doer's day off.
+    const isSunday = (d) => selectedModule === "checklist" && d.getDay() === 0;
+    const isExcludedDay = (d) => isSunday(d) || isHoliday(d) || !isWorkingDay(d) || isDayOff(d);
 
     const toLocalISO = (d) => `${getLocalDateString(d)}T${time}:00`;
     const addDays = (d, n) => {
@@ -933,14 +955,53 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
         status: selectedModule === "checklist" ? null : "pending",
       }));
 
+      // Checklist: store each recurring series ONCE in checklist_templates;
+      // a daily cron (generate_checklist_rows) creates each day's row, so we no
+      // longer insert a year of occurrences. One-time tasks still insert directly.
+      // If the template tables are unavailable, fall back to the old behaviour.
+      let templateWarning = "";
+      let toInsert = tasksToSubmit;
+      let templated = [];
+      if (selectedModule === "checklist") {
+        const isRecurring = (f) => (freqMap[f] || f) !== "one-time" && f !== "one-time";
+        const recurringTasks = validTasks.filter((t) => isRecurring(t.frequency));
+        if (recurringTasks.length > 0) {
+          try {
+            setProgressMsg("Saving recurring rules...");
+            templated = await insertChecklistTemplatesApi(
+              recurringTasks.map((t) => ({
+                ...t,
+                frequency: freqMap[t.frequency],
+                startDate: t.date,
+                endDate: null,
+              })),
+            );
+            toInsert = tasksToSubmit.filter((t) => !isRecurring(t.frequency));
+            // Create today's row right away rather than waiting for the cron.
+            try {
+              await supabase.rpc("generate_checklist_rows", {
+                p_date: getLocalDateString(new Date()),
+              });
+            } catch (rpcErr) {
+              console.warn("generate_checklist_rows skipped:", rpcErr);
+            }
+          } catch (tplErr) {
+            console.error("Template save failed, using row-per-date insert:", tplErr);
+            templateWarning = ` (recurring rules table unavailable, saved as individual rows)`;
+            toInsert = tasksToSubmit;
+            templated = [];
+          }
+        }
+      }
+
       // Insert in chunks of 100
       const CHUNK_SIZE = 100;
       const insertedTasks = [];
 
-      for (let i = 0; i < tasksToSubmit.length; i += CHUNK_SIZE) {
-        const chunk = tasksToSubmit.slice(i, i + CHUNK_SIZE);
+      for (let i = 0; i < toInsert.length; i += CHUNK_SIZE) {
+        const chunk = toInsert.slice(i, i + CHUNK_SIZE);
         setProgressMsg(
-          `Saving tasks (${Math.min(i + CHUNK_SIZE, tasksToSubmit.length)} of ${tasksToSubmit.length})...`,
+          `Saving tasks (${Math.min(i + CHUNK_SIZE, toInsert.length)} of ${toInsert.length})...`,
         );
 
         // Pass the explicit table name to override Redux auto-routing if required
@@ -949,6 +1010,20 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
         ).unwrap();
         insertedTasks.push(...(Array.isArray(result) ? result : [result]));
       }
+
+      // Template-only series have no inserted row: describe them from the template.
+      templated.forEach((tpl) => {
+        insertedTasks.push({
+          name: tpl.doer,
+          task_id: `T${tpl.id}`,
+          task_description: tpl.description,
+          task_start_date: `${tpl.start_date}T${tpl.due_time || "00:00"}:00`,
+          given_by: tpl.given_by,
+          department: tpl.department,
+          duration: tpl.duration,
+          frequency: tpl.frequency,
+        });
+      });
 
       // Send WhatsApp notifications
       setProgressMsg("Sending notifications...");
@@ -982,7 +1057,7 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
       }
 
       onImportSuccess(
-        `Successfully imported and generated ${generatedTasks.length} task(s)!`,
+        `Successfully imported ${validTasks.length} task(s)!${templateWarning}`,
       );
       onClose();
     } catch (err) {
@@ -1322,57 +1397,65 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
                       <p className="text-xs mt-0.5 opacity-90">
                         Found{" "}
                         <span className="font-bold">{validTasks.length}</span>{" "}
-                        entry rows. Generating{" "}
-                        <span className="font-bold">
-                          {generatedTasks.length}
-                        </span>{" "}
-                        total task instances based on frequency and working day
-                        calendar.
+                        task(s) ready to import.
                       </p>
                     </div>
                   </div>
 
                   <p className="text-xs font-bold text-gray-400 uppercase tracking-wider">
-                    Preview Generated Tasks (First 20 instances)
+                    Tasks to be created ({validTasks.length})
                   </p>
 
-                  <div className="max-h-[35vh] overflow-y-auto border border-gray-100 rounded-xl divide-y divide-gray-100 bg-white shadow-inner">
-                    {generatedTasks.slice(0, 20).map((task, index) => (
-                      <div
-                        key={index}
-                        className="flex items-center gap-3 p-3 text-xs hover:bg-gray-50 transition-colors"
-                      >
-                        <Calendar
-                          size={14}
-                          className="text-gray-400 flex-shrink-0"
-                        />
-                        <span className="font-bold text-gray-700 min-w-[120px]">
-                          {new Date(task.dueDate).toLocaleDateString("en-US", {
-                            year: "numeric",
-                            month: "short",
-                            day: "numeric",
-                          })}
-                        </span>
-                        <span className="text-gray-400">|</span>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-gray-800 font-black truncate">
-                            {task.description}
-                          </p>
-                          <p className="text-[10px] text-gray-400 mt-0.5">
-                            Dept: {task.department} • Doer: {task.doer} •
-                            Assigner: {task.givenBy}
-                          </p>
-                        </div>
-                        <span className="text-[9px] font-black uppercase bg-blue-50 text-blue-600 px-2 py-0.5 rounded">
-                          {task.frequency}
-                        </span>
-                      </div>
-                    ))}
-                    {generatedTasks.length > 20 && (
-                      <div className="p-3 text-center text-xs font-bold text-gray-400 bg-gray-50/50">
-                        ...and {generatedTasks.length - 20} more instances.
-                      </div>
-                    )}
+                  <div className="max-h-[40vh] overflow-auto border border-gray-100 rounded-xl bg-white shadow-inner">
+                    <table className="min-w-full text-xs">
+                      <thead className="bg-gray-50 sticky top-0 text-[10px] uppercase text-gray-500">
+                        <tr>
+                          <th className="px-3 py-2 text-left">#</th>
+                          <th className="px-3 py-2 text-left">Task</th>
+                          <th className="px-3 py-2 text-left">Assigned By</th>
+                          <th className="px-3 py-2 text-left">Assigned To</th>
+                          <th className="px-3 py-2 text-left">Repeat</th>
+                          <th className="px-3 py-2 text-left">Runs On</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {validTasks.map((task, i) => {
+                          const key = freqMap[task.frequency] || "one-time";
+                          const badge =
+                            key === "daily"
+                              ? "bg-blue-50 text-blue-600"
+                              : key === "weekly"
+                                ? "bg-green-50 text-green-600"
+                                : key === "monthly"
+                                  ? "bg-purple-50 text-purple-600"
+                                  : "bg-gray-100 text-gray-600";
+                          return (
+                            <tr key={task.id} className="hover:bg-gray-50 align-top">
+                              <td className="px-3 py-2 text-gray-400">{i + 1}</td>
+                              <td className="px-3 py-2 max-w-[260px]">
+                                <p className="font-black text-gray-800 break-words">
+                                  {task.description}
+                                </p>
+                              </td>
+                              <td className="px-3 py-2 text-gray-700 whitespace-nowrap">
+                                {task.givenBy}
+                              </td>
+                              <td className="px-3 py-2 font-semibold text-gray-700 whitespace-nowrap">
+                                {task.doer}
+                              </td>
+                              <td className="px-3 py-2">
+                                <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded whitespace-nowrap ${badge}`}>
+                                  {task.frequency}
+                                </span>
+                              </td>
+                              <td className="px-3 py-2 text-gray-700 whitespace-nowrap">
+                                {describeSchedule(task.frequency, task.date)}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                   </div>
 
                   <div className="flex gap-3">

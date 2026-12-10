@@ -30,6 +30,7 @@ const NO_SOFT_DELETE = new Set([
   'holidays',
   'working_day_calender',
   'freight_rates',
+  'user_daily_activity',
 ]);
 const isNoSoftDelete = (name) => {
   if (!name) return false;

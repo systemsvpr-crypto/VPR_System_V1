@@ -2406,7 +2406,7 @@ export default function QuickTask() {
                 <TableScrollSync
                   containerRef={tableContainerRef}
                   className="w-full"
-                  scrollClassName="overflow-x-auto overflow-y-auto md:overflow-y-scroll max-h-[calc(100vh-320px)] min-h-[350px] custom-scrollbar"
+                  scrollClassName="overflow-x-auto overflow-y-auto md:overflow-y-scroll max-h-[calc(100vh-410px)] min-h-[300px] custom-scrollbar"
                 >
                   {/* Desktop View */}
                   <table className="hidden md:table min-w-[1600px] w-full divide-y divide-gray-200">
@@ -2440,12 +2440,6 @@ export default function QuickTask() {
                             key: "task_start_date",
                             label: "Working Day",
                             bg: "bg-yellow-50",
-                            minWidth: "min-w-[120px]",
-                          },
-                          {
-                            key: "planned_date",
-                            label: "End-Date",
-                            bg: "bg-red-50",
                             minWidth: "min-w-[120px]",
                           },
                           { key: "frequency", label: "Frequency", minWidth: "min-w-[110px]" },
@@ -2543,11 +2537,6 @@ export default function QuickTask() {
                             {/* Task Start Date */}
                             <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 bg-yellow-50">
                               {formatTimestampToDDMMYYYY(task.task_start_date)}
-                            </td>
-
-                            {/* End-Date */}
-                            <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 bg-red-50">
-                              {formatTimestampToDDMMYYYY(task.planned_date)}
                             </td>
 
                             {/* Frequency */}
@@ -2737,7 +2726,7 @@ export default function QuickTask() {
                 </div>
                 <TableScrollSync
                   className="w-full"
-                  scrollClassName="overflow-x-auto overflow-y-auto md:overflow-y-scroll max-h-[calc(100vh-320px)] min-h-[350px] custom-scrollbar"
+                  scrollClassName="overflow-x-auto overflow-y-auto md:overflow-y-scroll max-h-[calc(100vh-410px)] min-h-[300px] custom-scrollbar"
                 >
                   {/* Desktop view */}
                   <table className="hidden md:table min-w-[1600px] w-full divide-y divide-gray-200">
@@ -3353,21 +3342,6 @@ export default function QuickTask() {
                           value={
                             editFormData.task_start_date
                               ? editFormData.task_start_date.split("T")[0]
-                              : ""
-                          }
-                          className="w-full px-3 py-2 bg-gray-100 border border-gray-100 rounded-lg text-sm font-medium cursor-not-allowed opacity-60"
-                          disabled
-                        />
-                      </div>
-                      <div className="space-y-1.5 text-gray-400">
-                        <label className="text-[10px] font-bold uppercase tracking-wider">
-                          End Date (Read-only)
-                        </label>
-                        <input
-                          type="date"
-                          value={
-                            editFormData.planned_date
-                              ? editFormData.planned_date.split("T")[0]
                               : ""
                           }
                           className="w-full px-3 py-2 bg-gray-100 border border-gray-100 rounded-lg text-sm font-medium cursor-not-allowed opacity-60"

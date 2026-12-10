@@ -951,7 +951,8 @@ export default function ChecklistTask() {
     const isHoliday = (d) => holidays.includes(getLocalDateString(d));
     const isWorkingDay = (d) =>
       hasWorkingCalendarData ? workingDaySet.has(getLocalDateString(d)) : (task.skipSunday ? d.getDay() !== 0 : true);
-    const shouldSkip = (d) => task.skipSunday && d.getDay() === 0;
+    // Checklist never runs on Sundays; delegation keeps the per-task "Sunday Off" toggle.
+    const shouldSkip = (d) => (task.skipSunday || !isDelegation) && d.getDay() === 0;
     const dayNames = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
     const isDayOff = (d) => {
       if (!dayOff) return false;

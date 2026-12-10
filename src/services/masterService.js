@@ -481,10 +481,11 @@ export const createProduct = async ({ name, unit, allow_negative_stock, product_
 };
 
 // Saves just a product's Lead Time / Safety Factor (edited inline on Ultimate IMS).
-export const updateProductPlanning = async (product_id, { lead_time, safety_factor }) => {
+export const updateProductPlanning = async (product_id, { lead_time, safety_factor, avg_daily_consumption }) => {
   const payload = {};
   if (lead_time !== undefined) payload.lead_time = toOptionalNumber(lead_time);
   if (safety_factor !== undefined) payload.safety_factor = toOptionalNumber(safety_factor);
+  if (avg_daily_consumption !== undefined) payload.avg_daily_consumption = toOptionalNumber(avg_daily_consumption);
   if (Object.keys(payload).length === 0) return;
   const { error } = await supabase.from('products').update(payload).eq('product_id', product_id);
   if (error) throw error;
@@ -698,6 +699,48 @@ export const getProductOpeningStock = async (productId) => {
     .eq('is_void', false);
   if (error) throw error;
   return data || [];
+};
+
+// Syncs a product's opening stock (OPEN_STOCK transactions) with the
+// godown/qty rows entered in the Product popup: updates a godown's existing
+// row, inserts rows for newly added godowns, and voids rows for godowns that
+// were removed. Used on Edit Product (Add Product goes through createProduct).
+export const saveProductOpeningStock = async ({ product_id, entries, as_of_date, created_by }) => {
+  const existing = await getProductOpeningStock(product_id);
+  const wanted = new Map();
+  for (const e of entries || []) {
+    const qty = Number(e.qty);
+    if (!e.godown_id || !(qty > 0)) continue;
+    if (!hasValidQtyPrecision(qty)) throw new Error('Opening stock quantity can have at most two decimal places.');
+    wanted.set(e.godown_id, (wanted.get(e.godown_id) || 0) + qty);
+  }
+  const backDated = new Date(as_of_date) < new Date(new Date().toDateString());
+  const inserts = [];
+
+  for (const [godown_id, qty] of wanted) {
+    const rows = existing.filter(r => r.godown_id === godown_id);
+    if (rows.length === 0) {
+      inserts.push({ product_id, godown_id, txn_date: as_of_date, txn_type: 'OPEN_STOCK', qty, is_void: false, created_by, back_dated: backDated });
+      continue;
+    }
+    const [keep, ...dupes] = rows;
+    if (Number(keep.qty) !== qty || String(keep.txn_date).slice(0, 10) !== String(as_of_date).slice(0, 10)) {
+      const { error } = await supabase.from('transactions').update({ qty, txn_date: as_of_date, back_dated: backDated }).eq('txn_id', keep.txn_id);
+      if (error) throw error;
+    }
+    for (const d of dupes) {
+      const { error } = await supabase.from('transactions').update({ is_void: true, void_reason: 'Replaced via Edit Product' }).eq('txn_id', d.txn_id);
+      if (error) throw error;
+    }
+  }
+  for (const r of existing.filter(r => !wanted.has(r.godown_id))) {
+    const { error } = await supabase.from('transactions').update({ is_void: true, void_reason: 'Removed via Edit Product' }).eq('txn_id', r.txn_id);
+    if (error) throw error;
+  }
+  if (inserts.length > 0) {
+    const { error } = await supabase.from('transactions').insert(inserts);
+    if (error) throw error;
+  }
 };
 
 const bulkImportProductName = (brandName, category, productType, mux) => {

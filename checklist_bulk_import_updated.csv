@@ -1,0 +1,63 @@
+Department,Assign From,Doer Name,Task Description,Frequency,Planned Date (YYYY-MM-DD),Time (HH:MM),Duration (MIN),Enable Reminders (Yes/No),Require Attachment (Yes/No),Priority (Urgent/High/Medium/Low),Task Type (D/W/M)
+CRM,,CRM,Yesterday Dispatch Info MSG to Clients,Daily,2026-08-10,,,,,,D
+CRM,,CRM,Payment Line-up,Daily,2026-08-10,,,,,,D
+CRM,,CRM,Good Party Follow-up Call,Daily,2026-08-10,,,,,,D
+CRM,,CRM,Sameday Dispatch Info MSG to Clients,Daily,2026-08-10,,,,,,D
+CRM,,CRM,Payment Reciept Entry,Daily,2026-08-10,,,,,,D
+CRM,,CRM,Follow-up Call n Msg All parties of BSP,Weekly,2026-08-10,,,,,,W
+CRM,,CRM,Follow-up Call n Msg All parties of BDR,Weekly,2026-08-10,,,,,,W
+CRM,,CRM,Billing Query Solving,Daily,2026-08-10,,,,,,D
+CRM,,CRM,Bilty share in party whatsup,Daily,2026-08-10,,,,,,D
+Operations,,Ravi,bill check,Daily,2026-08-10,,,,,,D
+Operations,,Ravi,Gadi hisab milana,Daily,2026-08-10,,,,,,D
+Operations,,Ravi,Darba / DP stock check,Daily,2026-08-10,,,,,,D
+Operations,,Ravi,STOCK LIST CHECK,Daily,2026-08-10,,,,,,D
+Operations,,Jugal,Darba stock entry,Daily,2026-08-10,,,,,,D
+Operations,,Jugal,Dp stock entey,Daily,2026-08-10,,,,,,D
+Operations,,Jugal,Dhushara stock entry,Daily,2026-08-10,,,,,,D
+Operations,,Jugal,Stock sheet ready dp . darba . dhushara .Godown,Daily,2026-08-10,,,,,,D
+Operations,,Namita Gour,Attendance,Daily,2026-08-10,,,,,,D
+Operations,,Namita Gour,Follow-up work details,Daily,2026-08-10,,,,,,D
+Operations,,Namita Gour,Stock list Checked,Daily,2026-08-10,,,,,,D
+Operations,,Namita Gour,Stock List Factory,Daily,2026-08-10,,,,,,D
+Operations,,Namita Gour,Factory inward /out ward,Daily,2026-08-10,,,,,,D
+Operations,,Namita Gour,Godown front paper dispatch inward bill whatsup,Daily,2026-08-10,,,,,,D
+Operations,,Namita Gour,Tally Backup Remind,Daily,2026-08-10,,,,,,D
+Operations,,Namita Gour,Inward Material detailes daily check 2 times,Daily,2026-08-10,,,,,,D
+Operations,,Namita Gour,Pooja krna ya krwana,Daily,2026-08-10,,,,,,D
+Operations,,Namita Gour,Darba dispatch entry +paper,Daily,2026-08-10,,,,,,D
+Operations,,Namita Gour,Dp dispatch entry +paper,Daily,2026-08-10,,,,,,D
+Operations,,Namita Gour,Dusera dispatch entry +paper,Daily,2026-08-10,,,,,,D
+Operations,,Namita Gour,Dana stock (dusera + darba),Daily,2026-08-10,,,,,,D
+Operations,,Namita Gour,Godown entry check,Daily,2026-08-10,,,,,,D
+Operations,,Namita Gour,Sab bill ka lr check,Daily,2026-08-10,,,,,,D
+Operations,,Namita Gour,Tally biz Daily load,Daily,2026-08-10,,,,,,D
+Operations,,Monika,Order Update in Tally,Daily,2026-08-10,,,,,,D
+Operations,,Monika,Send Bills to Client,Daily,2026-08-10,,,,,,D
+Operations,,Monika,Bill Banana,Daily,2026-08-10,,,,,,D
+Operations,,Monika,Ledger send in party,Monthly,2026-08-10,,,,,,M
+Operations,,Monika,Estimate banana,Daily,2026-08-10,,,,,,D
+Operations,,Monika,Dispatch front paper update,Daily,2026-08-10,,,,,,D
+Operations,,Monika,Question mark check karna,Daily,2026-08-10,,,,,,D
+Operations,,Damini,Material Purchase,Daily,2026-08-10,,,,,,D
+Operations,,Damini,Rate Bargaining,Daily,2026-08-10,,,,,,D
+Operations,,Damini,Vendor Follow-up For Dispatch,Daily,2026-08-10,,,,,,D
+Accounts,,Shravan,Vendor Payment,Weekly,2026-08-10,,,,,,W
+Accounts,,Shravan,Bank entry vp/ vijay/ vedanta,Daily,2026-08-10,,,,,,D
+Accounts,,Shravan,party hisab milana,Weekly,2026-08-10,,,,,,W
+Operations,,Damini,purchase entry,Daily,2026-08-10,,,,,,D
+Accounts,,Shravan,purchase entry CHECK,Daily,2026-08-10,,,,,,D
+Accounts,,Shravan,purchase / sales account milana,Weekly,2026-08-10,,,,,,W
+Accounts,,Shravan,Transport hisab,Weekly,2026-08-10,,,,,,W
+Accounts,,Shravan,Transport hisab on google sheet entry,Daily,2026-08-10,,,,,,D
+Accounts,,Shravan,Both Purchase Sheet Update,Daily,2026-08-10,,,,,,D
+Accounts,,Shravan,Tally Back Up,Daily,2026-08-10,,,,,,D
+Operations,,Jugal,Sales auto mode Daily order update,Daily,2026-12-01,,,,,,D
+Operations,,Jugal,Daily sales update,Daily,2026-12-01,,,,,,D
+Operations,,Jugal,New party Add If / Any,Daily,2026-12-01,,,,,,D
+Operations,,Jugal,New Master Add If / Any,Daily,2026-12-01,,,,,,D
+Operations,,Jugal,Purchase sheet Update,Daily,2026-12-01,,,,,,D
+Operations,,Jugal,MD dashboard Automode,Daily,2026-12-01,,,,,,D
+Operations,,Jugal,Ims sheet update,Daily,2026-12-01,,,,,,D
+Operations,,Jugal,"Sales,pending order ,aavak update purchase sheet update",Daily,2026-12-01,,,,,,D
+Operations,,Jugal,Test all sheet run,Daily,2026-12-01,,,,,,D

@@ -1,9 +1,11 @@
 import { useState, useEffect, useMemo } from 'react';
 import { Package, Trash2, AlertTriangle, Plus, FolderPlus, ArrowLeft } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { createProduct, updateProduct, deleteProduct, getAllProducts } from '../../../services/masterService';
+import { createProduct, updateProduct, deleteProduct, getAllProducts, getProductOpeningStock, saveProductOpeningStock } from '../../../services/masterService';
 import { getAllGroups } from '../../../services/productGroupingService';
 import { Input } from '@/components/ui/input';
+import { DatePicker } from '@/components/ui/date-picker';
+import { sanitizeQtyInput, hasValidQtyPrecision } from '@/lib/qty';
 import { Button } from '@/components/ui/button';
 import { FieldError, errorInputClass } from '@/components/ui/field-error';
 import {
@@ -22,7 +24,12 @@ const createEmptyProduct = (defaultUnit = 'bag') => ({
   mux: '',
   lead_time: '',
   safety_factor: '',
+  opening: [],
 });
+
+const createEmptyOpeningRow = () => ({ id: Date.now() + Math.random(), godown_id: '', qty: '' });
+
+const todayStr = () => new Date().toLocaleDateString('en-CA');
 
 const createEmptyGroupBlock = () => ({
   id: Date.now() + Math.random(),
@@ -42,6 +49,7 @@ const ProductModal = ({
   user,
   onSuccess,
   editingProduct,
+  currentStock = [],
   onDelete,
   quickAdd = false,
   initialValues = null,
@@ -53,6 +61,8 @@ const ProductModal = ({
   const [submitting, setSubmitting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [duplicateNotice, setDuplicateNotice] = useState('');
+  const [asOfDate, setAsOfDate] = useState(todayStr());
+  const [openingLoaded, setOpeningLoaded] = useState(true);
   const [errors, setErrors] = useState({ groups: {}, products: {} });
 
   const isEditing = !!editingProduct;
@@ -111,6 +121,13 @@ const ProductModal = ({
     return map;
   }, [products, groups]);
 
+  const godownOptions = useMemo(() => (
+    (godowns || [])
+      .filter(g => (g.godown_type || 'Own') === 'Own' && g.is_active !== false)
+      .map(g => ({ value: g.godown_id, label: g.name }))
+      .sort((a, b) => a.label.localeCompare(b.label))
+  ), [godowns]);
+
   const groupOptions = useMemo(() => {
     return (groups || [])
       .map(g => ({
@@ -125,6 +142,8 @@ const ProductModal = ({
     if (!isOpen) {
       setGroupBlocks([createEmptyGroupBlock()]);
       setDuplicateNotice('');
+      setAsOfDate(todayStr());
+      setOpeningLoaded(true);
     } else if (editingProduct) {
       let initialGroupId = editingProduct.group_id || '';
       if (!initialGroupId && (editingProduct.brand_name || editingProduct.category)) {
@@ -145,9 +164,22 @@ const ProductModal = ({
           mux: editingProduct.mux || '',
           lead_time: editingProduct.lead_time ?? '',
           safety_factor: editingProduct.safety_factor ?? '',
+          opening: [],
         }],
       }]);
       setDuplicateNotice('');
+      setOpeningLoaded(false);
+      let cancelled = false;
+      getProductOpeningStock(editingProduct.product_id).then(rows => {
+        if (cancelled) return;
+        if (rows.length > 0) setAsOfDate(String(rows[0].txn_date).slice(0, 10));
+        const byGodown = new Map();
+        rows.forEach(r => byGodown.set(r.godown_id, (byGodown.get(r.godown_id) || 0) + Number(r.qty)));
+        const opening = [...byGodown].map(([godown_id, qty]) => ({ id: Date.now() + Math.random(), godown_id, qty: String(qty) }));
+        setGroupBlocks(prev => prev.map((g, gi) => gi !== 0 ? g : { ...g, products: g.products.map((p, pi) => pi !== 0 ? p : { ...p, opening }) }));
+        setOpeningLoaded(true);
+      }).catch(() => { if (!cancelled) toast.error('Could not load existing opening stock'); });
+      return () => { cancelled = true; };
     } else if (initialValues) {
       setGroupBlocks([{
         id: Date.now(),
@@ -162,6 +194,7 @@ const ProductModal = ({
           mux: initialValues.mux || '',
           lead_time: initialValues.lead_time ?? '',
           safety_factor: initialValues.safety_factor ?? '',
+          opening: [],
         }],
       }]);
       setDuplicateNotice('');
@@ -237,6 +270,13 @@ const ProductModal = ({
       next[gIdx] = { ...g, products: prods };
       return next;
     });
+  };
+
+  const updateOpening = (gIdx, pIdx, updater) => {
+    setGroupBlocks(prev => prev.map((g, gi) => gi !== gIdx ? g : {
+      ...g,
+      products: g.products.map((p, pi) => pi !== pIdx ? p : { ...p, opening: updater(p.opening || []) }),
+    }));
   };
 
   const addGroupBlock = () => {
@@ -348,13 +388,21 @@ const ProductModal = ({
       for (let pIdx = 0; pIdx < g.products.length; pIdx++) {
         const p = g.products[pIdx];
         const muxVal = String(p.mux ?? '').trim();
-        if (!muxVal) {
-          setProdErr(p.id, 'mux', 'Mux (Weight) is required.');
-        } else {
+        if (muxVal) {
           const match = muxVal.match(/(\d+(\.\d+)?)/);
           if (!match || parseFloat(match[1]) <= 0) {
             setProdErr(p.id, 'mux', 'Enter a positive weight (e.g., 30 Kg).');
           }
+        }
+        const seenGodowns = new Set();
+        for (const o of p.opening || []) {
+          const hasQty = String(o.qty ?? '').trim() !== '';
+          if (!o.godown_id && !hasQty) continue;
+          if (!o.godown_id) { setProdErr(p.id, 'opening', 'Select a godown for each opening stock row.'); break; }
+          if (seenGodowns.has(o.godown_id)) { setProdErr(p.id, 'opening', 'Same godown is added twice in opening stock.'); break; }
+          seenGodowns.add(o.godown_id);
+          const q = Number(o.qty);
+          if (!hasQty || !(q > 0) || !hasValidQtyPrecision(q)) { setProdErr(p.id, 'opening', 'Opening qty must be greater than 0 (max 2 decimals).'); break; }
         }
         for (const [field, label] of [['lead_time', 'Lead Time'], ['safety_factor', 'Safety Factor']]) {
           const v = String(p[field] ?? '').trim();
@@ -415,6 +463,15 @@ const ProductModal = ({
           safety_factor: p.safety_factor,
         });
 
+        if (openingLoaded) {
+          await saveProductOpeningStock({
+            product_id: editingProduct.product_id,
+            entries: p.opening,
+            as_of_date: asOfDate,
+            created_by: user?.user_id,
+          });
+        }
+
         toast.success('Product updated successfully');
         onClose();
         onSuccess(updated);
@@ -442,6 +499,8 @@ const ProductModal = ({
               created_by: user?.user_id,
               lead_time: p.lead_time,
               safety_factor: p.safety_factor,
+              openingEntries: p.opening,
+              as_of_date: asOfDate,
             });
             createdProducts.push(created);
           }
@@ -643,7 +702,7 @@ const ProductModal = ({
                         Size <span className="text-slate-400 font-normal">(Type)</span>
                       </div>
                       <div className="col-span-2">Unit</div>
-                      <div className="col-span-2">Mux (Weight) <span className="text-red-500">*</span></div>
+                      <div className="col-span-2">Mux (Weight)</div>
                       <div className="col-span-2">Lead Time <span className="text-slate-400 font-normal">(Days)</span></div>
                       <div className="col-span-2">Safety Factor</div>
                       <div className={group.products.length > 1 && !isEditing ? "col-span-3" : "col-span-4"}>
@@ -695,7 +754,7 @@ const ProductModal = ({
 
                           {/* 3. Mux (Weight) */}
                           <div className="col-span-2 md:col-span-2 min-w-0">
-                            <label className="md:hidden block text-[11px] font-semibold text-slate-600 mb-1">Mux (Weight) <span className="text-red-500">*</span></label>
+                            <label className="md:hidden block text-[11px] font-semibold text-slate-600 mb-1">Mux (Weight)</label>
                             <Input
                               value={prod.mux}
                               onChange={(e) => updateProductInGroup(gIdx, pIdx, { mux: e.target.value })}
@@ -763,10 +822,78 @@ const ProductModal = ({
                           )}
                         </div>
                         <FieldError message={prodErr.duplicate} />
+
+                        {isEditing && (
+                          <div className="flex flex-wrap items-center gap-2 px-0.5">
+                            <span className="text-xs font-semibold text-slate-700">Current Stock</span>
+                            {currentStock.length > 0 ? currentStock.map(st => (
+                              <span key={st.godown_id} className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-100">
+                                {st.godown_name}: {st.current_stock}
+                              </span>
+                            )) : <span className="text-[11px] text-slate-400">No stock</span>}
+                          </div>
+                        )}
+
+                        {/* Opening Stock — godown-wise */}
+                        <div className="ml-0 md:ml-0 rounded-lg border border-dashed border-slate-200 bg-slate-50/50 p-2.5 space-y-2">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className="text-xs font-semibold text-slate-700">
+                              Opening Stock <span className="text-slate-400 font-normal">(godown-wise, optional)</span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => updateOpening(gIdx, pIdx, rows => [...rows, createEmptyOpeningRow()])}
+                              className="text-[11px] font-semibold text-primary hover:underline flex items-center gap-1"
+                            >
+                              <Plus size={12} /> Add Godown
+                            </button>
+                          </div>
+                          {(prod.opening || []).map(o => (
+                            <div key={o.id} className="grid grid-cols-12 gap-2 items-center">
+                              <div className="col-span-7 min-w-0">
+                                <Dropdown
+                                  value={o.godown_id}
+                                  onValueChange={(v) => { updateOpening(gIdx, pIdx, rows => rows.map(r => r.id === o.id ? { ...r, godown_id: v } : r)); setErrors(prev => ({ ...prev, products: { ...prev.products, [prod.id]: { ...(prev.products[prod.id] || {}), opening: undefined } } })); }}
+                                  options={godownOptions}
+                                  placeholder="Select Godown..."
+                                  searchPlaceholder="Search godown..."
+                                  className="w-full h-9 text-xs"
+                                />
+                              </div>
+                              <div className="col-span-4 min-w-0">
+                                <Input
+                                  inputMode="decimal"
+                                  value={o.qty}
+                                  onChange={(e) => updateOpening(gIdx, pIdx, rows => rows.map(r => r.id === o.id ? { ...r, qty: sanitizeQtyInput(e.target.value) } : r))}
+                                  placeholder={`Qty (${prod.unit})`}
+                                  className="h-9 text-xs"
+                                />
+                              </div>
+                              <div className="col-span-1 flex justify-center">
+                                <button
+                                  type="button"
+                                  onClick={() => updateOpening(gIdx, pIdx, rows => rows.filter(r => r.id !== o.id))}
+                                  className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-md"
+                                  title="Remove godown"
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                          <FieldError message={prodErr.opening} />
+                        </div>
                         </div>
                       );
                     })}
                   </div>
+
+                  {gIdx === 0 && (
+                    <div className="flex items-center gap-3 pt-1">
+                      <label className="text-xs font-semibold text-slate-700 shrink-0">Opening Stock Date</label>
+                      <div className="w-44"><DatePicker value={asOfDate} onChange={(e) => setAsOfDate(e.target.value)} /></div>
+                    </div>
+                  )}
 
                   {/* Actions for this Group: Add Another Product & Add New Group */}
                   {!isEditing && (

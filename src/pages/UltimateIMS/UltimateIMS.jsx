@@ -118,7 +118,7 @@ const UltimateIMS = () => {
         r.filteredStats.some(st => st.godownName.toLowerCase().includes(term));
       return matchSearch;
     }).map(r => {
-      return { ...r, ...sumImsStats(r.filteredStats) };
+      return { ...r, ...sumImsStats(r.filteredStats, r.avgDailyConsumption) };
     })
       // With a godown picked, list only products that have stock there or
       // stock on its way there (order pending, approval pending, approved
@@ -199,8 +199,11 @@ const UltimateIMS = () => {
   const getPlanningValue = (row, field) => {
     const edit = planningEdits[row.key]?.[field];
     if (edit !== undefined) return edit;
+    if (field === 'avg_daily_consumption') return row.avgDailyConsumption;
     return field === 'lead_time' ? row.leadTime : row.safetyFactor;
   };
+
+  const getPlanningSaved = (row, field) => (field === 'avg_daily_consumption' ? row.avgDailyConsumption : field === 'lead_time' ? row.leadTime : row.safetyFactor);
 
   const setPlanningValue = (key, field, value) => {
     setPlanningEdits((prev) => ({ ...prev, [key]: { ...prev[key], [field]: value } }));
@@ -215,8 +218,8 @@ const UltimateIMS = () => {
     }
     const value = planningEdits[row.key]?.[field];
     if (value === undefined) return;
-    const label = field === 'lead_time' ? 'Lead Time' : 'Safety Factor';
-    const saved = field === 'lead_time' ? row.leadTime : row.safetyFactor;
+    const label = { lead_time: 'Lead Time', safety_factor: 'Safety Factor', avg_daily_consumption: 'AVG Daily Consumption' }[field];
+    const saved = getPlanningSaved(row, field);
     const clearEdit = () => setPlanningEdits((prev) => {
       const next = { ...prev, [row.key]: { ...prev[row.key] } };
       delete next[row.key][field];
@@ -230,10 +233,9 @@ const UltimateIMS = () => {
     try {
       await updateProductPlanning(row.productId, { [field]: value });
       const stored = String(value).trim() === '' ? '' : Number(value);
-      setRows((prev) => prev.map((r) => (r.key !== row.key ? r : {
-        ...r,
-        ...(field === 'lead_time' ? { leadTime: stored } : { safetyFactor: stored }),
-      })));
+      const rowPatch = field === 'avg_daily_consumption' ? { avgDailyConsumption: stored }
+        : field === 'lead_time' ? { leadTime: stored } : { safetyFactor: stored };
+      setRows((prev) => prev.map((r) => (r.key !== row.key ? r : { ...r, ...rowPatch })));
       clearEdit();
       toast.success(`${row.productName}: ${label} saved`);
     } catch (err) {
@@ -499,7 +501,18 @@ const UltimateIMS = () => {
                       </td>
                       <td className="px-4 py-3 text-center font-semibold text-sky-600 tabular-nums whitespace-nowrap"
                         title={row.firstDispatchDate ? `${formatNum(row.dispatchedQty)} dispatched since ${row.firstDispatchDate.split('-').reverse().join('-')}` : 'No dispatches yet'}>
-                        {row.avgDispatch != null ? formatNum(row.avgDispatch) : <span className="text-slate-300">0</span>}
+                        {selected && canModify ? (
+                          <div className="w-24 mx-auto">
+                            <Input type="text" placeholder="Avg/day"
+                              value={getPlanningValue(row, 'avg_daily_consumption')}
+                              onChange={(e) => setPlanningValue(row.key, 'avg_daily_consumption', e.target.value)}
+                              onBlur={() => handlePlanningBlur(row, 'avg_daily_consumption')}
+                              onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                              className="h-8 text-xs text-center" />
+                          </div>
+                        ) : (
+                          row.avgDispatch != null ? formatNum(row.avgDispatch) : <span className="text-slate-300">—</span>
+                        )}
                       </td>
                       {[['lead_time', leadTimeVal, 'Days'], ['safety_factor', safetyFactorVal, 'Factor']].map(([field, val, placeholder]) => (
                         <td key={field} className="px-4 py-3 text-center tabular-nums whitespace-nowrap">
