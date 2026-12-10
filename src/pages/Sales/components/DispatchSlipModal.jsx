@@ -154,7 +154,7 @@ const printSlipsToIframe = (slipsToPrint) => {
                 <td colspan="4" class="foot-label">Total Items: ${slip.items.length}</td>
                 <td class="foot-qty text-right">${slip.totalQty}</td>
                 <td class="foot-unit text-center">TOTAL</td>
-                <td class="foot-unit text-right">${slip.totalKg > 0 ? fmtNum(slip.totalKg) + ' Kg' : ''}${slip.totalBags > 0 ? '<br/>' + fmtNum(slip.totalBags) + ' Bag' : ''}</td>
+                <td class="foot-unit text-right">${slip.totalKg > 0 ? fmtNum(slip.totalKg) + ' Kg' : ''}</td>
                 <td class="foot-unit"></td>
                 <td class="foot-amt text-right">${slip.totalAmount > 0 ? fmtMoney(slip.totalAmount) : '—'}</td>
               </tr>
@@ -297,7 +297,7 @@ const printSlipsToIframe = (slipsToPrint) => {
           .items-table {
             width: 100%;
             border-collapse: collapse;
-            margin: 12px 0 16px 0;
+            margin: 10px 0 4px 0;
             font-size: 12px;
           }
           .items-table th {
@@ -366,8 +366,8 @@ const printSlipsToIframe = (slipsToPrint) => {
             color: #475569;
           }
           .signatures {
-            margin-top: 36px;
-            padding-top: 12px;
+            margin-top: 14px;
+            padding-top: 8px;
             border-top: 1px dashed #cbd5e1;
             display: flex;
             justify-content: space-between;
@@ -596,7 +596,7 @@ export const DispatchSlipModal = ({
 
                   {/* Items Table */}
                   <div className="overflow-x-auto -mx-1 px-1">
-                  <table className="w-full min-w-[720px] text-xs border-collapse my-2">
+                  <table className="w-full min-w-[720px] text-xs border-collapse mt-2 mb-0">
                     <thead>
                       <tr className="border-b border-slate-300 text-slate-700 bg-slate-50">
                         <th className="py-2 px-2 text-left w-10 font-bold">#</th>
@@ -650,7 +650,6 @@ export const DispatchSlipModal = ({
                         </td>
                         <td className="py-2 px-2 text-right text-slate-600 text-[11px] whitespace-nowrap">
                           {slip.totalKg > 0 && <div>{fmtNum(slip.totalKg)} Kg</div>}
-                          {slip.totalBags > 0 && <div>{fmtNum(slip.totalBags)} Bag</div>}
                         </td>
                         <td />
                         <td className="py-2 px-2 text-right text-slate-900 font-black whitespace-nowrap">
@@ -662,7 +661,7 @@ export const DispatchSlipModal = ({
                   </div>
 
                   {/* Slip Signatures & Stamp Footer */}
-                  <div className="mt-6 sm:mt-8 pt-4 border-t border-dashed border-slate-300 flex flex-wrap gap-3 justify-between items-end text-[11px] text-slate-500">
+                  <div className="mt-2 pt-3 border-t border-dashed border-slate-300 flex flex-wrap gap-3 justify-between items-end text-[11px] text-slate-500">
                     <div>
                       <div className="w-36 border-b border-slate-400 mb-1" />
                       <span>Prepared By (Dispatch)</span>

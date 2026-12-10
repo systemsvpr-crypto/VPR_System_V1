@@ -67,7 +67,7 @@ const BulkDateShiftModal = ({ isOpen, onClose, selectedTransactions, user, onSuc
     if (targetDate > today) {
       setPreview(null);
       setPreviewStatus('error');
-      setPreviewError('Target date cannot be in the future.');
+      setPreviewError('You cannot pick a date that has not come yet. Please pick today or an older date.');
       return;
     }
 
@@ -85,7 +85,7 @@ const BulkDateShiftModal = ({ isOpen, onClose, selectedTransactions, user, onSuc
         if (cancelled) return;
         setPreview(null);
         setPreviewStatus('error');
-        setPreviewError(err?.message || 'Failed to validate date shift.');
+        setPreviewError(err?.message || 'Something went wrong while checking this date. Please try again.');
       }
     }, 200);
 
@@ -97,11 +97,11 @@ const BulkDateShiftModal = ({ isOpen, onClose, selectedTransactions, user, onSuc
 
   const handleConfirm = async () => {
     if (!targetDate) {
-      setDateError('Please select a target date.');
+      setDateError('Please pick a date.');
       return;
     }
     if (targetDate > today) {
-      setDateError('Target date cannot be in the future.');
+      setDateError('You cannot pick a date that has not come yet. Please pick today or an older date.');
       return;
     }
     setDateError('');
@@ -116,7 +116,7 @@ const BulkDateShiftModal = ({ isOpen, onClose, selectedTransactions, user, onSuc
       onSuccess?.();
       onClose();
     } catch (err) {
-      toast.error(err?.message || 'Failed to shift transaction dates');
+      toast.error(err?.message || 'We could not change the date. Please try again.');
     }
     setSubmitting(false);
   };
@@ -199,7 +199,7 @@ const BulkDateShiftModal = ({ isOpen, onClose, selectedTransactions, user, onSuc
             <div className="px-4 py-3 rounded-xl bg-rose-50 border border-rose-200 space-y-1.5">
               <div className="flex items-center gap-2 text-sm font-semibold text-rose-800">
                 <AlertTriangle size={16} className="shrink-0" />
-                <span>Cannot shift to {formatDisplayDate(targetDate)} — stock balance check failed:</span>
+                <span>We cannot move to {formatDisplayDate(targetDate)} because the stock would go below zero:</span>
               </div>
               <ul className="list-disc pl-5 text-xs text-rose-700 space-y-1">
                 {preview.fsgErrors.map((err, i) => (

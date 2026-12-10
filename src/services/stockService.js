@@ -822,12 +822,12 @@ const getShiftOrderPriority = (item) => {
 
 const prepareBulkShiftPlan = async (txnIds, targetDate) => {
   const uniqueIds = [...new Set((txnIds || []).filter(Boolean))];
-  if (uniqueIds.length === 0) throw new Error('No transactions selected.');
+  if (uniqueIds.length === 0) throw new Error('You have not picked any row. Please tick at least one row and try again.');
   if (!targetDate || !/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
-    throw new Error('Please select a valid target date.');
+    throw new Error('The date is not correct. Please pick a date again.');
   }
   const today = getTodayLocal();
-  if (targetDate > today) throw new Error('Target date cannot be in the future.');
+  if (targetDate > today) throw new Error('You cannot pick a date that has not come yet. Please pick today or an older date.');
 
   const selectedRows = await fetchAllRowsInChunks(uniqueIds, (chunk) =>
     supabase
@@ -842,7 +842,7 @@ const prepareBulkShiftPlan = async (txnIds, targetDate) => {
       .eq('is_void', false)
   );
 
-  if (selectedRows.length === 0) throw new Error('Selected transactions were not found or already voided.');
+  if (selectedRows.length === 0) throw new Error('We could not find the rows you picked. They may have been cancelled (voided) or removed. Please refresh the page and try again.');
 
   const pairIds = [...new Set(selectedRows.map((r) => r.pair_id).filter(Boolean))];
   let allRows = [...selectedRows];
@@ -870,7 +870,7 @@ const prepareBulkShiftPlan = async (txnIds, targetDate) => {
 
   for (const row of allRows) {
     if (!isEditableTxnType(row.txn_type)) {
-      throw new Error(`Transaction type ${row.txn_type.replace(/_/g, ' ')} cannot be edited in bulk.`);
+      throw new Error(`The row type "${row.txn_type.replace(/_/g, ' ')}" cannot be moved to a new date here. Please un-tick it and try again.`);
     }
   }
 
@@ -897,7 +897,8 @@ const prepareBulkShiftPlan = async (txnIds, targetDate) => {
     const outLeg = legs.find((l) => l.txn_type === 'TRANSFER_OUT');
     const inLeg = legs.find((l) => l.txn_type === 'TRANSFER_IN');
     if (!outLeg || !inLeg) {
-      throw new Error('One of the selected transfers is missing a matching pair leg.');
+      const who = [outLeg || inLeg].map((l) => `${l.products?.name || 'a product'} in ${l.godowns?.name || 'a godown'} on ${l.txn_date}`)[0];
+      throw new Error(`A transfer always has two parts: one part where stock goes OUT and one part where the same stock comes IN. We found only one part for the transfer of ${who}, so we cannot move its date. The other part may be cancelled (voided) or missing. Please fix that transfer first.`);
     }
     items.push({
       kind: 'transfer',
@@ -1015,7 +1016,7 @@ export const previewBulkDateShift = async (txnIds, targetDate) => {
 export const bulkShiftTransactionDates = async (txnIds, targetDate, created_by) => {
   const plan = await prepareBulkShiftPlan(txnIds, targetDate);
   if (!plan.passed) {
-    throw new Error(plan.fsgErrors[0]?.message || 'Stock validation failed for selected date.');
+    throw new Error(plan.fsgErrors[0]?.message || 'On the date you picked, the stock would go below zero. Please pick a different date.');
   }
   if (plan.itemsToShift.length === 0) {
     return { shiftedCount: 0, shiftedRows: 0, skippedCount: plan.skippedItems.length };
