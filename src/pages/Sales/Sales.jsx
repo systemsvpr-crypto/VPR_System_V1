@@ -191,7 +191,7 @@ const Sales = () => {
     try {
       const res = await getOrdersPage({
         all: true,
-        search: debouncedSearch,
+        search: searchTerm,
         godownFilter,
         typeFilter,
         statusFilter,
@@ -221,7 +221,8 @@ const Sales = () => {
         ['Order Date', 'Order No.', 'Customer', 'Item Name', 'Quantity', 'Unit', 'Rate', 'Godown', 'Item Amount', 'Total Amount', 'Created'],
       ];
       data.forEach(o => {
-        const items = o.sales_order_items || [];
+        // Godown filter applies to items too: only that godown's items are exported.
+        const items = (o.sales_order_items || []).filter(it => !godownFilter || it.godown_id === godownFilter);
         const base = [
           new Date(o.order_date).toLocaleDateString('en-IN'),
           o.order_number || '',
