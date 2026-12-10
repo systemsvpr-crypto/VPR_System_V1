@@ -190,7 +190,7 @@ const printSlipsToIframe = (slipsToPrint) => {
         <style>
           @page {
             size: auto;
-            margin: 0mm;
+            margin: 6mm;
           }
           * {
             box-sizing: border-box;
@@ -207,11 +207,9 @@ const printSlipsToIframe = (slipsToPrint) => {
             print-color-adjust: exact;
           }
           .dispatch-slip-page {
-            padding: 12mm 14mm 16mm 14mm;
+            padding: 0;
             page-break-after: always;
             break-after: page;
-            page-break-inside: avoid;
-            break-inside: avoid;
           }
           .dispatch-slip-page.last-page {
             page-break-after: auto;
@@ -220,9 +218,24 @@ const printSlipsToIframe = (slipsToPrint) => {
           .slip-card {
             border: 1.5px solid #0f172a;
             border-radius: 8px;
-            padding: 18px 22px;
+            padding: 10px 12px;
             background: #ffffff;
+            width: 100%;
+            max-width: 100%;
+            overflow: hidden;
+            -webkit-box-decoration-break: clone;
+            box-decoration-break: clone;
           }
+          .items-table { table-layout: auto; width: 100%; }
+          .items-table th { width: auto !important; font-size: 9px !important; padding: 4px 3px !important; }
+          .items-table td { padding: 4px 3px !important; font-size: 10px !important; word-break: break-word; }
+          .items-table th, .items-table td { white-space: normal; }
+          .items-table thead { display: table-header-group; }
+          .items-table tfoot { display: table-row-group; }
+          .items-table tr { page-break-inside: avoid; break-inside: avoid; }
+          .signatures { page-break-inside: avoid; break-inside: avoid; }
+          .doc-title { font-size: 16px !important; }
+          .meta-row { font-size: 11px !important; }
           .slip-header {
             border-bottom: 2px solid #0f172a;
             padding-bottom: 10px;

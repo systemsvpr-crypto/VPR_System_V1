@@ -68,6 +68,8 @@ const Sales = () => {
   const [godownFilter, setGodownFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('pending');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [selectedOrderIds, setSelectedOrderIds] = useState(new Set());
   const [deletingSelectedOrders, setDeletingSelectedOrders] = useState(false);
   const fetchSeqRef = useRef(0);
@@ -116,7 +118,7 @@ const Sales = () => {
   // A stale selection referencing orders that just scrolled off-page/out of
   // view (new search, filter, or page) is confusing more than useful — clear
   // it any time what's actually visible changes.
-  useEffect(() => { setSelectedOrderIds(new Set()); }, [debouncedSearch, activeTab, godownFilter, typeFilter, statusFilter, currentPage]);
+  useEffect(() => { setSelectedOrderIds(new Set()); }, [debouncedSearch, activeTab, godownFilter, typeFilter, statusFilter, dateFrom, dateTo, currentPage]);
 
   useEffect(() => {
     if (visibleTabs.length > 0 && !visibleTabs.some(t => t.id === activeTab)) {
@@ -167,6 +169,8 @@ const Sales = () => {
         godownFilter,
         typeFilter,
         statusFilter,
+        dateFrom,
+        dateTo,
       });
       if (seq !== fetchSeqRef.current) return;
       setOrders(res.data || []);
@@ -178,7 +182,7 @@ const Sales = () => {
       }
     }
     if (seq === fetchSeqRef.current) setLoading(false);
-  }, [activeTab, currentPage, pageSize, debouncedSearch, godownFilter, typeFilter, statusFilter]);
+  }, [activeTab, currentPage, pageSize, debouncedSearch, godownFilter, typeFilter, statusFilter, dateFrom, dateTo]);
 
   useEffect(() => { loadData(); }, [loadData]);
 
@@ -191,6 +195,8 @@ const Sales = () => {
         godownFilter,
         typeFilter,
         statusFilter,
+        dateFrom,
+        dateTo,
       });
       const data = res.data || [];
       if (data.length === 0) {
@@ -361,11 +367,31 @@ const Sales = () => {
                 <option value="all">All Statuses</option>
               </select>
 
-              {(godownFilter || typeFilter || statusFilter !== 'pending' || searchTerm) && (
+              <div className="flex items-center gap-1 shrink-0">
+                <input
+                  type="date"
+                  value={dateFrom}
+                  max={dateTo || undefined}
+                  onChange={e => { setDateFrom(e.target.value); setCurrentPage(1); }}
+                  title="From date"
+                  className="h-9 px-2 text-xs rounded-md border border-slate-200 bg-white text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
+                />
+                <span className="text-xs text-slate-400">to</span>
+                <input
+                  type="date"
+                  value={dateTo}
+                  min={dateFrom || undefined}
+                  onChange={e => { setDateTo(e.target.value); setCurrentPage(1); }}
+                  title="To date"
+                  className="h-9 px-2 text-xs rounded-md border border-slate-200 bg-white text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
+                />
+              </div>
+
+              {(godownFilter || typeFilter || statusFilter !== 'pending' || searchTerm || dateFrom || dateTo) && (
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => { setGodownFilter(''); setTypeFilter(''); setStatusFilter('pending'); setSearchTerm(''); setCurrentPage(1); }}
+                  onClick={() => { setGodownFilter(''); setTypeFilter(''); setStatusFilter('pending'); setSearchTerm(''); setDateFrom(''); setDateTo(''); setCurrentPage(1); }}
                   className="h-9 px-2.5 text-xs border-slate-200 hover:bg-slate-50 text-slate-600 shadow-sm shrink-0 gap-1"
                   title="Clear all filters"
                 >

@@ -198,6 +198,12 @@ const StockManagement = () => {
           pair = null;
         }
       }
+      if (!pair) {
+        // The other half is gone (e.g. its product was deleted), so the transfer
+        // form cannot open. A lone entry can still have its date changed.
+        toast.error('A transfer has two parts: stock going OUT and the same stock coming IN. The other part of this transfer is gone (maybe its product was deleted), so this form cannot open. To change only the date, tick this row and use "Shift Date".');
+        return;
+      }
       if (txn.txn_type === 'TRANSFER_OUT') {
         editTxn.from_godown_id = txn.godown_id;
         editTxn.to_godown_id = pair?.godown_id || '';

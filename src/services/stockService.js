@@ -897,8 +897,21 @@ const prepareBulkShiftPlan = async (txnIds, targetDate) => {
     const outLeg = legs.find((l) => l.txn_type === 'TRANSFER_OUT');
     const inLeg = legs.find((l) => l.txn_type === 'TRANSFER_IN');
     if (!outLeg || !inLeg) {
-      const who = [outLeg || inLeg].map((l) => `${l.products?.name || 'a product'} in ${l.godowns?.name || 'a godown'} on ${l.txn_date}`)[0];
-      throw new Error(`A transfer always has two parts: one part where stock goes OUT and one part where the same stock comes IN. We found only one part for the transfer of ${who}, so we cannot move its date. The other part may be cancelled (voided) or missing. Please fix that transfer first.`);
+      // The other half of this transfer is gone (for example its product was
+      // deleted, which also deletes that product's stock entries). Nothing is
+      // left to keep in step, so move the lone entry on its own, like any
+      // single stock entry, instead of blocking the date change.
+      for (const leg of legs) {
+        items.push({
+          kind: 'single',
+          key: leg.txn_id,
+          txn: leg,
+          currentDate: leg.txn_date,
+          displayDate: leg.txn_date,
+          createdAt: leg.created_at || '',
+        });
+      }
+      continue;
     }
     items.push({
       kind: 'transfer',

@@ -226,6 +226,8 @@ export const getOrdersPage = async ({
   godownFilter = '',
   typeFilter = '',
   statusFilter = 'pending',
+  dateFrom = '',
+  dateTo = '',
   all = false,
 } = {}) => {
   const safeSearch = (search || '').trim().replace(/[,()]/g, ' ').trim();
@@ -262,6 +264,8 @@ export const getOrdersPage = async ({
     if (typeFilter) {
       q = q.eq('process_type', typeFilter);
     }
+    if (dateFrom) q = q.gte('order_date', dateFrom);
+    if (dateTo) q = q.lte('order_date', dateTo);
     if (safeSearch) {
       const orParts = [`order_number.ilike.%${safeSearch}%`];
       if (matchingCustomerIds.length > 0 && matchingCustomerIds.length <= 100) {
