@@ -518,7 +518,7 @@ export const Spinner = ({ className = "border-white" }) => (
 
 // Simple export used by list pages. rows: array of arrays incl. header.
 // format: "csv" | "xlsx".
-export const exportCsv = (rows, fileName, format = "csv") =>
+export const exportCsv = (rows, fileName, format = "xlsx") =>
   downloadTable({
     rows: rows.map((r) => r.map((c) => c ?? "")),
     filename: `${fileName}_${new Date().toISOString().slice(0, 10)}`,

@@ -111,8 +111,8 @@ const BulkImportModal = ({ isOpen, onClose, godowns, products, user, onSuccess }
   const handleFile = (file) => {
     if (!file) return;
     const ext = file.name.split('.').pop().toLowerCase();
-    if (!['xlsx', 'xls', 'csv'].includes(ext)) {
-      toast.error('Please upload a .xlsx, .xls, or .csv file.');
+    if (!['xlsx', 'xls'].includes(ext)) {
+      toast.error('Please upload a .xlsx or .xls file.');
       return;
     }
 
@@ -452,11 +452,11 @@ const BulkImportModal = ({ isOpen, onClose, godowns, products, user, onSuccess }
                     <Upload size={28} className="text-slate-400" />
                   </div>
                   <p className="text-sm font-medium text-slate-600 mb-1">Click to upload or drag and drop</p>
-                  <p className="text-xs text-slate-400">.xlsx, .xls, or .csv files</p>
+                  <p className="text-xs text-slate-400">.xlsx or .xls files</p>
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept=".xlsx,.xls,.csv"
+                    accept=".xlsx,.xls"
                     onChange={(e) => handleFile(e.target.files[0])}
                     className="hidden"
                   />
@@ -470,7 +470,7 @@ const BulkImportModal = ({ isOpen, onClose, godowns, products, user, onSuccess }
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
                         <span className="font-semibold text-slate-800 text-xs">Required Document Guidelines</span>
-                        <span className="px-2 py-0.5 rounded-full bg-slate-200/70 text-slate-600 text-[10px] font-medium">Formats: .xlsx, .xls, .csv</span>
+                        <span className="px-2 py-0.5 rounded-full bg-slate-200/70 text-slate-600 text-[10px] font-medium">Formats: .xlsx, .xls</span>
                       </div>
                       <p className="text-slate-600 text-[11px] leading-relaxed">
                         Your document can include headers for <strong>Brand Name</strong>, <strong>Category</strong>, <strong>Size</strong>, <strong>Unit</strong>,

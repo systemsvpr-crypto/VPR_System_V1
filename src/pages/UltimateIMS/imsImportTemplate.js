@@ -1,7 +1,7 @@
 import { downloadTable } from '@/lib/spreadsheetIO';
 
 /**
- * Generates and downloads a sample CSV / Excel template for UltimateIMS product planning bulk import.
+ * Generates and downloads a sample Excel template for UltimateIMS product planning bulk import.
  *
  * Columns:
  * - Product Name: Exact product name (case-insensitive match)
@@ -10,7 +10,7 @@ import { downloadTable } from '@/lib/spreadsheetIO';
  * - Reorder Qty: Number (planning reference, not saved to DB)
  * - Reorder Unit: BAG or KG (planning reference, not saved to DB)
  */
-export function downloadImsTemplate(sampleProducts = [], format = 'csv') {
+export function downloadImsTemplate(sampleProducts = [], format = 'xlsx') {
   const headers = ['Product Name', 'Lead Time (Days)', 'Safety Factor (Days)', 'Reorder Qty', 'Reorder Unit'];
 
   let sampleRows = [];

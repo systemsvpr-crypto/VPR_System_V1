@@ -19,10 +19,22 @@ const PAGE_ID_ALIASES = {
 
 const isVprAdmin = (user) => String(user?.role || "").toUpperCase().includes("ADMIN");
 
+// A user named as "approver" on any checklist task can open the approval page
+// (checklist tab only) without being granted the tab in Settings → Users.
+export const APPROVER_FLAG_KEY = "checklist_is_approver";
+export const isChecklistApprover = () => {
+  try {
+    return localStorage.getItem(APPROVER_FLAG_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+
 export const canAccessChecklistPage = (user, pageId) => {
   if (!user) return false;
   if (!pageId || pageId === "__none__") return true;
   if (isVprAdmin(user)) return true;
+  if (pageId === "checklist_approval" && isChecklistApprover()) return true;
   if (!user.page_access?.includes("checklist")) return false;
   const id = PAGE_ID_ALIASES[pageId] || pageId;
   return (user.tab_access?.checklist || []).includes(id);

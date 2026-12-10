@@ -342,7 +342,7 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
     const validatedRows = [];
 
     if (rows.length === 0) {
-      setErrors(["The CSV file is empty."]);
+      setErrors(["The Excel file is empty."]);
       setStep(3);
       setIsProcessing(false);
       return;
@@ -360,7 +360,7 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
       .filter((row) => Object.values(row).some((val) => val !== ""));
 
     if (cleanedRows.length === 0) {
-      setErrors(["The CSV file contains no data rows."]);
+      setErrors(["The Excel file contains no data rows."]);
       setStep(3);
       setIsProcessing(false);
       return;
@@ -1074,7 +1074,7 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
                 Bulk Task Import
               </h2>
               <p className="text-xs text-gray-400">
-                Import tasks via a CSV or Excel file
+                Import tasks via a Excel file
               </p>
             </div>
           </div>
@@ -1156,7 +1156,7 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
                 </div>
               )}
 
-              {/* Step 2: Upload CSV */}
+              {/* Step 2: Upload Excel */}
               {step === 2 && (
                 <div className="space-y-6">
                   {/* Info Header */}
@@ -1188,7 +1188,7 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
                           Download Template
                         </h4>
                         <p className="text-[11px] text-gray-400 mt-0.5">
-                          Start with a pre-formatted CSV or Excel template
+                          Start with a pre-formatted Excel template
                         </p>
                       </div>
                     </div>
@@ -1206,10 +1206,10 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
                   <div className="bg-gray-50 border border-gray-100 rounded-xl p-4 space-y-3">
                     <h4 className="text-xs font-black text-gray-800 uppercase tracking-wider flex items-center gap-1.5">
                       <FileText size={14} className="text-blue-600" /> Necessary
-                      Template Format (CSV / Excel)
+                      Template Format (Excel)
                     </h4>
                     <p className="text-[11px] text-gray-500">
-                      Before uploading, make sure your CSV columns match this
+                      Before uploading, make sure your Excel columns match this
                       layout exactly. All active doers must belong to the
                       department specified.
                     </p>
@@ -1329,7 +1329,7 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
                     </div>
                     <div className="text-center">
                       <p className="text-sm font-bold text-gray-700">
-                        Click to Upload CSV / Excel
+                        Click to Upload Excel
                       </p>
                       <p className="text-xs text-gray-400 mt-1">
                         Make sure headers match the downloaded template exactly
@@ -1349,7 +1349,7 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
                         Validation Failed
                       </p>
                       <p className="text-xs mt-0.5 opacity-90">
-                        Please correct the following errors in your CSV file and
+                        Please correct the following errors in your Excel file and
                         try again:
                       </p>
                     </div>
@@ -1385,7 +1385,7 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
                     <CheckCircle2 className="h-5 w-5 mt-0.5 flex-shrink-0 text-blue-600" />
                     <div>
                       <p className="font-extrabold text-sm">
-                        CSV Verified Successfully
+                        Excel Verified Successfully
                       </p>
                       <p className="text-xs mt-0.5 opacity-90">
                         Found{" "}

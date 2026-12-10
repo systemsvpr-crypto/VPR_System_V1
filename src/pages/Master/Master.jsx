@@ -401,8 +401,8 @@ const Master = () => {
     }
   };
 
-  // Exports every product matching current search + filters (all pages) as CSV or Excel.
-  const exportProductsCSV = async (fileFormat = 'csv') => {
+  // Exports every product matching current search + filters (all pages) as Excel.
+  const exportProductsCSV = async (fileFormat = 'xlsx') => {
     const toastId = toast.loading('Exporting products...');
     try {
       const termLower = debouncedSearch.toLowerCase();

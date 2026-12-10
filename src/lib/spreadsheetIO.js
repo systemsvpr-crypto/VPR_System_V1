@@ -1,17 +1,14 @@
 import * as XLSX from 'xlsx';
-import Papa from 'papaparse';
 
 // One place for every "Export / Download Template / Import" in the app, so each
-// of them offers both CSV and Excel (.xlsx) and they all behave the same way.
+// of them is Excel-only (.xlsx) - CSV is intentionally not supported.
 
-export const FORMAT_CSV = 'csv';
 export const FORMAT_XLSX = 'xlsx';
 
 // File-picker filter for every spreadsheet import.
-export const SPREADSHEET_ACCEPT = '.csv,.xlsx,.xls';
+export const SPREADSHEET_ACCEPT = '.xlsx,.xls';
 
-export const isSpreadsheetFile = (file) => /\.(csv|xlsx|xls)$/i.test(file?.name || '');
-const isCsvFile = (file) => /\.csv$/i.test(file?.name || '');
+export const isSpreadsheetFile = (file) => /\.(xlsx|xls)$/i.test(file?.name || '');
 
 // "orders_export.csv" + xlsx -> "orders_export.xlsx"
 export const withExtension = (filename, format) =>
@@ -54,29 +51,25 @@ const autoWidths = (aoa) => {
   return widths.map((w) => ({ wch: Math.min(Math.max(w + 2, 10), 60) }));
 };
 
-const aoaToCsv = (aoa) => '\uFEFF' + Papa.unparse(aoa.map((r) => r.map(cellText)));
-
 /**
- * Download one table as CSV or Excel.
+ * Download one table as Excel.
  * @param {Object} o
  * @param {Array<Array>|Array<Object>} o.rows  arrays (first = header) or objects
  * @param {string[]} [o.headers]  column order when rows are objects
  * @param {string} o.filename  extension is replaced to match the format
- * @param {'csv'|'xlsx'} o.format
  * @param {string} [o.sheetName]
  * @param {Array} [o.cols]  explicit xlsx column widths ({wch})
  */
-export const downloadTable = ({ rows, headers, filename, format = FORMAT_CSV, sheetName = 'Sheet1', cols }) =>
-  downloadSheets({ sheets: [{ name: sheetName, rows, headers, cols }], filename, format });
+export const downloadTable = ({ rows, headers, filename, sheetName = 'Sheet1', cols }) =>
+  downloadSheets({ sheets: [{ name: sheetName, rows, headers, cols }], filename });
 
 /**
- * Download several tables. Excel gets one sheet each; CSV (which has no sheets)
- * gets them stacked, each under its sheet name, separated by a blank line.
+ * Download several tables as one Excel file, one sheet each.
  */
-export const downloadSheets = ({ sheets, filename, format = FORMAT_CSV }) => {
+export const downloadSheets = ({ sheets, filename }) => {
   const list = sheets.map((s) => ({ ...s, aoa: toAoa(s.rows, s.headers) }));
 
-  if (format === FORMAT_XLSX) {
+  {
     const wb = XLSX.utils.book_new();
     const used = new Set();
     list.forEach((s, i) => {
@@ -88,73 +81,27 @@ export const downloadSheets = ({ sheets, filename, format = FORMAT_CSV }) => {
       XLSX.utils.book_append_sheet(wb, ws, name);
     });
     XLSX.writeFile(wb, withExtension(filename, FORMAT_XLSX));
-    return;
   }
-
-  const aoa =
-    list.length === 1
-      ? list[0].aoa
-      : list.flatMap((s, i) => [...(i ? [[]] : []), [s.name], ...s.aoa]);
-  triggerBlobDownload(
-    new Blob([aoaToCsv(aoa)], { type: 'text/csv;charset=utf-8;' }),
-    withExtension(filename, FORMAT_CSV),
-  );
 };
 
-/** Download an already-built SheetJS worksheet as Excel (as-is) or CSV. */
-export const downloadWorksheet = (ws, filename, format = FORMAT_XLSX, sheetName = 'Sheet1') => {
-  if (format === FORMAT_XLSX) {
+/** Download an already-built SheetJS worksheet as Excel. */
+export const downloadWorksheet = (ws, filename, _format, sheetName = 'Sheet1') => {
+  {
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, String(sheetName).slice(0, 31));
     XLSX.writeFile(wb, withExtension(filename, FORMAT_XLSX));
-    return;
   }
-  const csv = XLSX.utils.sheet_to_csv(ws);
-  triggerBlobDownload(new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' }), withExtension(filename, FORMAT_CSV));
 };
 
 // ── ExcelJS workbooks (styled reports) ───────────────────────────────────────
 
-const excelJsCellText = (cell) => {
-  if (cell.isMerged && cell.master && cell.master !== cell) return '';
-  const v = cell.value;
-  if (v === null || v === undefined) return '';
-  if (v instanceof Date) return v.toISOString().slice(0, 10);
-  if (typeof v === 'object') {
-    if (v.richText) return v.richText.map((t) => t.text).join('');
-    if ('result' in v) return v.result ?? '';
-    if ('text' in v) return v.text;
-    if ('error' in v) return v.error;
-  }
-  return v;
-};
-
-/**
- * Download an ExcelJS workbook as Excel (styled, unchanged) or as CSV (values
- * only; multiple sheets stacked like downloadSheets).
- */
-export const downloadExcelJsWorkbook = async (workbook, filename, format = FORMAT_XLSX) => {
-  if (format === FORMAT_XLSX) {
-    const buffer = await workbook.xlsx.writeBuffer();
-    triggerBlobDownload(
-      new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
-      withExtension(filename, FORMAT_XLSX),
-    );
-    return;
-  }
-  const sheets = [];
-  workbook.eachSheet((ws) => {
-    const rows = [];
-    const colCount = ws.columnCount;
-    for (let r = 1; r <= ws.rowCount; r++) {
-      const row = ws.getRow(r);
-      const out = [];
-      for (let c = 1; c <= colCount; c++) out.push(excelJsCellText(row.getCell(c)));
-      rows.push(out);
-    }
-    sheets.push({ name: ws.name, rows });
-  });
-  downloadSheets({ sheets, filename, format: FORMAT_CSV });
+/** Download an ExcelJS workbook as Excel (styled). */
+export const downloadExcelJsWorkbook = async (workbook, filename) => {
+  const buffer = await workbook.xlsx.writeBuffer();
+  triggerBlobDownload(
+    new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+    withExtension(filename, FORMAT_XLSX),
+  );
 };
 
 // ── Import ───────────────────────────────────────────────────────────────────
@@ -190,24 +137,13 @@ const readAsArrayBuffer = (file) =>
   });
 
 /**
- * Parse an uploaded CSV / XLSX / XLS file into Papa-style results
+ * Parse an uploaded XLSX / XLS file into Papa-style results
  * `{ data: Object[], errors: [], meta: { fields } }` (header row -> keys, empty
- * rows skipped, every value a string). CSV goes through Papa exactly as before;
- * Excel's first sheet is converted to the same shape.
+ * rows skipped, every value a string). The first sheet is converted to that shape.
  */
 export const parseSpreadsheetFile = async (file, { transformHeader } = {}) => {
   const tf = transformHeader || ((h) => h);
-  if (isCsvFile(file)) {
-    return new Promise((resolve, reject) => {
-      Papa.parse(file, {
-        header: true,
-        skipEmptyLines: true,
-        transformHeader: tf,
-        complete: resolve,
-        error: reject,
-      });
-    });
-  }
+  if (!isSpreadsheetFile(file)) throw new Error('Only Excel files (.xlsx, .xls) are supported.');
 
   const buffer = await readAsArrayBuffer(file);
   // cellNF keeps each cell's number format, needed to tell date/time cells apart.

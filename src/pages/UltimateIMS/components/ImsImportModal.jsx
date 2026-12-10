@@ -38,7 +38,7 @@ export const ImsImportModal = ({
     if (!selectedFile) return;
 
     if (!isSpreadsheetFile(selectedFile)) {
-      toast.error('Please upload a valid CSV or Excel (.xlsx, .xls) file.');
+      toast.error('Please upload a valid Excel (.xlsx, .xls) file.');
       return;
     }
 
@@ -203,7 +203,7 @@ export const ImsImportModal = ({
               Bulk Import Ultimate IMS Planning Parameters
             </ModalTitle>
             <ModalDescription className="text-xs text-slate-500">
-              Import Lead Time & Safety Factor from CSV / Excel to automatically configure reorder planning.
+              Import Lead Time & Safety Factor from Excel to automatically configure reorder planning.
             </ModalDescription>
           </div>
         </ModalHeader>
@@ -228,7 +228,7 @@ export const ImsImportModal = ({
                 </div>
                 <div>
                   <span className="text-sm font-semibold text-primary hover:underline">
-                    Click to select CSV / Excel file
+                    Click to select Excel file
                   </span>
                   <p className="text-xs text-slate-500 mt-1">
                     Columns: Product Name, Lead Time (Days), Safety Factor (Days), Reorder Qty, Reorder Unit

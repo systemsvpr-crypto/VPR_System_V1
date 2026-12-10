@@ -458,8 +458,8 @@ const computeAllLocationsPlan = ({ lines, locations, stockMap, inTransitMap = ne
 };
 
 /* ─── CSV export ─────────────────────────────────────────── */
-// fileFormat: 'csv' | 'xlsx' — the filename's extension is swapped to match.
-const downloadCsv = (rows, filename, fileFormat = 'csv', sheetName = 'Sheet1') =>
+// always Excel (.xlsx).
+const downloadCsv = (rows, filename, fileFormat = 'xlsx', sheetName = 'Sheet1') =>
   downloadTable({ rows: rows.map(r => r.map(c => c ?? '')), filename, format: fileFormat, sheetName });
 
 const planToCsvRows = (plan, locationName, includeGodown = false) => {
@@ -924,16 +924,16 @@ const SmartDispatchPlanning = ({ godowns }) => {
     }
     setShowSlipModal(true);
   };
-  const exportLocation = (fileFormat = 'csv') => {
+  const exportLocation = (fileFormat = 'xlsx') => {
     if (plan.totals.suggested <= 0) { toast.error('Nothing to dispatch at this location.'); return; }
     if (isAllMode) {
-      downloadCsv(planToCsvRows(plan, 'All Available Godowns', true), `dispatch_plan_all_available_${stamp()}.csv`, fileFormat, 'Dispatch Plan');
+      downloadCsv(planToCsvRows(plan, 'All Available Godowns', true), `dispatch_plan_all_available_${stamp()}.xlsx`, fileFormat, 'Dispatch Plan');
       return;
     }
     const safe = activeLocationName.replace(/[^\w-]+/g, '_');
-    downloadCsv(planToCsvRows(plan, activeLocationName, false), `dispatch_plan_${safe}_${stamp()}.csv`, fileFormat, 'Dispatch Plan');
+    downloadCsv(planToCsvRows(plan, activeLocationName, false), `dispatch_plan_${safe}_${stamp()}.xlsx`, fileFormat, 'Dispatch Plan');
   };
-  const exportAll = (fileFormat = 'csv') => {
+  const exportAll = (fileFormat = 'xlsx') => {
     const rows = [];
     let grand = 0;
     locations.forEach(loc => {
@@ -944,7 +944,7 @@ const SmartDispatchPlanning = ({ godowns }) => {
     });
     if (rows.length === 0) { toast.error('Nothing to dispatch at any location.'); return; }
     rows.push(['All Locations — Grand Total Dispatch', '', '', '', '', roundQty(grand)]);
-    downloadCsv(rows, `dispatch_plan_all_locations_${stamp()}.csv`, fileFormat, 'All Locations');
+    downloadCsv(rows, `dispatch_plan_all_locations_${stamp()}.xlsx`, fileFormat, 'All Locations');
   };
 
 

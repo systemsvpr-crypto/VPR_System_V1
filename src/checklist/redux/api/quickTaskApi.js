@@ -307,10 +307,15 @@ export const rejectChecklistTask = async (id, reason) => {
 
 // Approved or rejected occurrences, newest first.
 export const fetchChecklistHistory = async () => {
-  const { data, error } = await supabase
+  let q = supabase
     .from("checklist")
     .select("*")
-    .or("admin_done.eq.true,status.eq.rejected")
+    .or("admin_done.eq.true,status.eq.rejected");
+  // A designated (non-admin) approver only sees tasks assigned to them.
+  if (!isAdminOrSuperAdmin(currentRole(), currentUserName())) {
+    q = q.eq("approver", currentUserName());
+  }
+  const { data, error } = await q
     .order("updated_at", { ascending: false })
     .limit(HISTORY_LIMIT);
   if (error) throw error;

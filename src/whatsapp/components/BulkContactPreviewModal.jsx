@@ -236,7 +236,7 @@ export default function BulkContactPreviewModal({
       map.set(key, {
         display_name: r.name || null,
         raw_phone_number: r.rawPhone,
-        batch_label: fileName || "Bulk CSV Import",
+        batch_label: fileName || "Bulk Excel Import",
       });
     });
 
@@ -259,7 +259,7 @@ export default function BulkContactPreviewModal({
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 min-w-0">
-                <h3 className="text-sm font-semibold text-slate-800 truncate">CSV Contact Import & Data Verification</h3>
+                <h3 className="text-sm font-semibold text-slate-800 truncate">Excel Contact Import & Data Verification</h3>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200 truncate max-w-[200px]">
                   {fileName}
                 </span>

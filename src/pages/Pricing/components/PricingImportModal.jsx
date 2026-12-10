@@ -40,7 +40,7 @@ export const PricingImportModal = ({
     if (!selectedFile) return;
 
     if (!isSpreadsheetFile(selectedFile)) {
-      toast.error('Please upload a valid CSV or Excel (.xlsx, .xls) file.');
+      toast.error('Please upload a valid Excel (.xlsx, .xls) file.');
       return;
     }
 
@@ -264,7 +264,7 @@ export const PricingImportModal = ({
               Bulk Import Pricing Groups & Rank Rates
             </ModalTitle>
             <ModalDescription className="text-xs text-slate-500">
-              Upload a CSV or Excel file to create new pricing groups or update rank rates for existing groups.
+              Upload a Excel file to create new pricing groups or update rank rates for existing groups.
             </ModalDescription>
           </div>
         </ModalHeader>
@@ -289,7 +289,7 @@ export const PricingImportModal = ({
                 </div>
                 <div>
                   <span className="text-sm font-semibold text-primary hover:underline">
-                    Click to select CSV / Excel file
+                    Click to select Excel file
                   </span>
                   <p className="text-xs text-slate-500 mt-1">
                     Columns: Group Name, {activeRanks.map(r => `${r.rank_name} Rate (₹)`).join(', ')}

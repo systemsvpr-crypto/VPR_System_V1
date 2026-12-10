@@ -26,3 +26,27 @@ DROP TRIGGER IF EXISTS trg_checklist_inherit_approver ON public.checklist;
 CREATE TRIGGER trg_checklist_inherit_approver
   BEFORE INSERT ON public.checklist
   FOR EACH ROW EXECUTE FUNCTION public.checklist_inherit_approver();
+
+-- The Task Management list reads this view; `c.*` is expanded when a view is
+-- created, so it must be rebuilt to expose the new `approver` column.
+drop view if exists public.checklist_unique_tasks;
+create view public.checklist_unique_tasks
+with (security_invoker = true) as
+select s.*
+from (
+  select
+    c.*,
+    row_number() over (series order by c.planned_date desc nulls last, c.task_id desc) as series_rank,
+    count(*) over (series) as open_occurrences
+  from public.checklist c
+  where (c.submission_date is null or c.status in ('extend', 'extended'))
+    and c.is_deleted = false
+  window series as (
+    partition by
+      coalesce(btrim(c.department), ''),
+      coalesce(btrim(c.task_description), ''),
+      coalesce(btrim(c.name), '')
+  )
+) s
+where s.series_rank = 1;
+grant select on public.checklist_unique_tasks to anon, authenticated, service_role;

@@ -187,7 +187,7 @@ const Purchase = () => {
     setEditingIndent(null);
   };
 
-  const exportIndentsCSV = async (fileFormat = 'csv') => {
+  const exportIndentsCSV = async (fileFormat = 'xlsx') => {
     const toastId = toast.loading('Exporting indents...');
     try {
       const ind = await getAllIndents();

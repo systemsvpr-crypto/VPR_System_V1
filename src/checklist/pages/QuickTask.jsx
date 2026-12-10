@@ -1800,7 +1800,7 @@ export default function QuickTask() {
         format,
       });
 
-      showToast(`Successfully exported ${count} task(s) to ${format === "csv" ? "CSV" : "Excel"}!`, "success");
+      showToast(`Successfully exported ${count} task(s) to Excel!`, "success");
     } catch (error) {
       console.error("Export error:", error);
       showToast(error.message || "Failed to export tasks to Excel.", "error");
@@ -2099,7 +2099,7 @@ export default function QuickTask() {
                 <button
                   disabled={isExporting}
                   className="flex items-center gap-2 px-4 py-1.5 bg-emerald-600 text-white text-xs font-black rounded-full hover:bg-emerald-700 transition-all shadow-md animate-in fade-in zoom-in duration-300 transform active:scale-95 flex-shrink-0 disabled:opacity-60 disabled:cursor-not-allowed"
-                  title="Export tasks to Excel or CSV"
+                  title="Export tasks to Excel"
                 >
                   {isExporting ? (
                     <>
@@ -2439,6 +2439,7 @@ export default function QuickTask() {
                           { key: "department", label: "Department", minWidth: "min-w-[120px]" },
                           { key: "given_by", label: "Assign From", minWidth: "min-w-[120px]" },
                           { key: "name", label: "Name", minWidth: "min-w-[140px]" },
+                          { key: "approver", label: "Approval", minWidth: "min-w-[130px]" },
                           {
                             key: "task_start_date",
                             label: "Working Day",
@@ -2535,6 +2536,11 @@ export default function QuickTask() {
                             {/* Name */}
                             <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                               {task.name}
+                            </td>
+
+                            {/* Approval */}
+                            <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                              {task.approver || "-"}
                             </td>
 
                             {/* Task Start Date */}

@@ -450,7 +450,7 @@ const SalesDashboard = () => {
         `${currentCustomer.name.replace(/[^a-z0-9]/gi, '_')}_Sales_Dashboard`,
         format,
       );
-      toast.success(`${format === 'csv' ? 'CSV' : 'Excel'} exported successfully`);
+      toast.success(`Excel exported successfully`);
     } catch (err) {
       console.error('Excel export error:', err);
       toast.error('Failed to export Excel');
@@ -606,10 +606,10 @@ const SalesDashboard = () => {
               size="sm"
               disabled={exportingExcel || !currentCustomer}
               className="h-8 px-2.5 text-xs text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border-emerald-200 cursor-pointer"
-              title="Export Excel / CSV"
+              title="Export Excel"
             >
               <Download size={13} className="mr-1" />
-              Excel / CSV
+              Excel
             </Button>
           </FormatMenu>
 

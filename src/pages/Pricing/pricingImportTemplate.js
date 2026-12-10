@@ -1,14 +1,14 @@
 import { downloadTable } from '@/lib/spreadsheetIO';
 
 /**
- * Generates and downloads a dynamic CSV / Excel template for Pricing Tab bulk import.
+ * Generates and downloads a dynamic Excel template for Pricing Tab bulk import.
  * The rank columns are generated dynamically from active ranks in the database.
  *
  * Columns:
  * - Group Name: Name of the pricing group (upsert: updates if exists, creates if new)
  * - [Rank Name] Rate (₹): Rate for each rank (e.g. "A Rate (₹)", "B Rate (₹)")
  */
-export function downloadPricingTemplate(ranks = [], existingGroups = [], format = 'csv') {
+export function downloadPricingTemplate(ranks = [], existingGroups = [], format = 'xlsx') {
   const activeRanks = (ranks || []).filter((r) => r.is_active !== false);
   const rankColNames = activeRanks.map((r) => `${r.rank_name} Rate (₹)`);
   const headers = ['Group Name', ...rankColNames];

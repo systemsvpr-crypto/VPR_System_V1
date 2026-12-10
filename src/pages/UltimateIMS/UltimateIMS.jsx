@@ -355,7 +355,7 @@ const UltimateIMS = () => {
               variant="outline"
               size="sm"
               className="h-9 px-2.5 text-xs text-slate-600 gap-1.5"
-              title="Download CSV / Excel template for bulk updating Lead Time & Safety Factor"
+              title="Download Excel template for bulk updating Lead Time & Safety Factor"
             >
               <Download size={14} />
               <span className="hidden md:inline">Download Template</span>
@@ -367,10 +367,10 @@ const UltimateIMS = () => {
               size="sm"
               onClick={() => setShowImportModal(true)}
               className="h-9 px-2.5 text-xs text-primary border-primary/30 hover:bg-primary/5 gap-1.5"
-              title="Import Lead Time & Safety Factor from CSV"
+              title="Import Lead Time & Safety Factor from Excel"
             >
               <Upload size={14} />
-              <span>Import CSV</span>
+              <span>Import Excel</span>
             </Button>
           )}
         </div>

@@ -23,7 +23,7 @@ import {
   DATA_CHANGED_EVENT,
 } from "../../../../systems/orderDelivery/utils/storageManager";
 import { isAdministrator } from "../../utils/roleUtils";
-import { getReadablePageIds, setStoredPageAccess, usePagePermission } from "../../utils/pagePermissionUtils";
+import { APPROVER_FLAG_KEY, getReadablePageIds, isChecklistApprover, setStoredPageAccess, usePagePermission } from "../../utils/pagePermissionUtils";
 import useAuthStore from "../../../../store/authStore";
 import ReadOnlyGuard from "../ReadOnlyGuard";
 import {
@@ -256,6 +256,26 @@ export default function AdminLayout({
   const { transfers = [] } = useSelector((state) => state.transfers || {});
 
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  // Is the logged-in user the chosen approver of any checklist task?
+  const [approverFlag, setApproverFlag] = useState(isChecklistApprover());
+  useEffect(() => {
+    const me = localStorage.getItem("user-name");
+    if (!me) return;
+    let alive = true;
+    supabase
+      .from("checklist")
+      .select("task_id", { count: "exact", head: true })
+      .eq("approver", me)
+      .then(({ count, error }) => {
+        if (!alive || error) return;
+        const yes = (count || 0) > 0;
+        localStorage.setItem(APPROVER_FLAG_KEY, yes ? "1" : "0");
+        setApproverFlag(yes);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
   const [isChecklistDropdownOpen, setIsChecklistDropdownOpen] = useState(
     location.pathname.startsWith("/checklist") &&
       !location.pathname.startsWith("/checklist/inventory") &&
@@ -388,6 +408,9 @@ export default function AdminLayout({
     const storedPageAccess = localStorage.getItem("page_access") || "";
     const hasCustomPageAccess = storedPageAccess.trim() !== "";
     const allowedPages = hasCustomPageAccess ? getReadablePageIds(storedPageAccess) : [];
+    if (Array.isArray(allowedPages) && isChecklistApprover() && !allowedPages.includes("checklist_approval")) {
+      allowedPages.push("checklist_approval");
+    }
 
     if (!isAdminUser && allowedPages !== "all") {
       const isPortalPage = path === "/checklist/portal" || path === "/checklist";
@@ -1590,6 +1613,9 @@ export default function AdminLayout({
     const storedPageAccess = localStorage.getItem("page_access") || "";
     const hasCustomPageAccess = storedPageAccess.trim() !== "";
     const allowedPages = hasCustomPageAccess ? getReadablePageIds(storedPageAccess) : [];
+    if (Array.isArray(allowedPages) && approverFlag && !allowedPages.includes("checklist_approval")) {
+      allowedPages.push("checklist_approval");
+    }
 
     if (isAdminUser || allowedPages === "all") {
       return routes;

@@ -471,8 +471,8 @@ const computeProductionPlan = ({
 };
 
 /* ─── CSV Export ────────────────────────────────────────── */
-// fileFormat: 'csv' | 'xlsx' — the filename's extension is swapped to match.
-const downloadCsv = (rows, filename, fileFormat = 'csv', sheetName = 'Sheet1') =>
+// always Excel (.xlsx).
+const downloadCsv = (rows, filename, fileFormat = 'xlsx', sheetName = 'Sheet1') =>
   downloadTable({ rows: rows.map(r => r.map(c => c ?? '')), filename, format: fileFormat, sheetName });
 
 /* ──────────────────────────────────────────────────────────
@@ -851,7 +851,7 @@ const ProductionPlanning = ({ godowns = [], products: propProducts = [], user, o
     toast.success('Reset to minimum production quantities.');
   };
 
-  const handleExportCsv = (fileFormat = 'csv') => {
+  const handleExportCsv = (fileFormat = 'xlsx') => {
     if (visibleItems.length === 0) {
       toast.error('Nothing to export under current filters.');
       return;
@@ -932,7 +932,7 @@ const ProductionPlanning = ({ godowns = [], products: propProducts = [], user, o
     });
 
     const stamp = new Date().toISOString().slice(0, 10);
-    downloadCsv(rows, `production_planning_${stamp}.csv`, fileFormat, 'Production Planning');
+    downloadCsv(rows, `production_planning_${stamp}.xlsx`, fileFormat, 'Production Planning');
   };
 
   const openRecordModalForSelected = () => {

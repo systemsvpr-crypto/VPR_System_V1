@@ -149,7 +149,7 @@ const Pricing = () => {
   const totalPages = Math.max(1, Math.ceil(totalItems / effectiveItemsPerPage));
   const paginatedGroups = groups;
 
-  const handleDownloadTemplate = async (fileFormat = 'csv') => {
+  const handleDownloadTemplate = async (fileFormat = 'xlsx') => {
     try {
       const all = await getAllPricingGroups();
       downloadPricingTemplate(ranks, all, fileFormat);
@@ -553,7 +553,7 @@ const Pricing = () => {
                 variant="outline"
                 size="sm"
                 className="h-8 px-2.5 text-xs text-slate-600 gap-1.5 cursor-pointer"
-                title="Download CSV / Excel template for Pricing groups and Rank rates"
+                title="Download Excel template for Pricing groups and Rank rates"
               >
                 <Download size={13} />
                 <span className="hidden sm:inline">Download Template</span>
@@ -566,10 +566,10 @@ const Pricing = () => {
                 size="sm"
                 onClick={() => setPricingImportModalOpen(true)}
                 className="h-8 px-2.5 text-xs text-primary border-primary/30 hover:bg-primary/5 gap-1.5 cursor-pointer"
-                title="Import Pricing groups and Rank rates from CSV"
+                title="Import Pricing groups and Rank rates from Excel"
               >
                 <Upload size={13} />
-                <span>Import CSV</span>
+                <span>Import Excel</span>
               </Button>
             )}
             {userCanEdit && (
@@ -648,7 +648,7 @@ const Pricing = () => {
         ranks={ranks}
       />
 
-      {/* Bulk CSV Import Modal */}
+      {/* Bulk Excel Import Modal */}
       <PricingImportModal
         isOpen={pricingImportModalOpen}
         onClose={() => setPricingImportModalOpen(false)}

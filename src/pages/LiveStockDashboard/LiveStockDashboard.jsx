@@ -182,7 +182,7 @@ const LiveStockDashboard = () => {
       await exportStockReport(result.data, date, format);
       const t2 = performance.now();
       console.info(`[Excel export] fetch: ${(t1 - t0).toFixed(0)}ms, build+download: ${(t2 - t1).toFixed(0)}ms, total: ${(t2 - t0).toFixed(0)}ms`);
-      toast.success(`${format === 'csv' ? 'CSV' : 'Excel'} exported successfully`);
+      toast.success(`Excel exported successfully`);
     } catch (err) {
       toast.error('Failed to export data');
     }
@@ -382,11 +382,11 @@ const LiveStockDashboard = () => {
                   <button
                     type="button"
                     disabled={exporting || exportingPdf}
-                    title="Export all products to Excel or CSV"
+                    title="Export all products to Excel"
                     className="flex items-center gap-1.5 px-3 h-9 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
                   >
                     {exporting ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-                    Export Excel / CSV
+                    Export Excel
                   </button>
                   </FormatMenu>
                   <button

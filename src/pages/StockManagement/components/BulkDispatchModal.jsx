@@ -151,8 +151,8 @@ const BulkDispatchModal = ({ isOpen, onClose, user, products = [], godowns = [],
   const handleFile = (file) => {
     if (!file) return;
     const ext = file.name.split('.').pop().toLowerCase();
-    if (!['xlsx', 'xls', 'csv'].includes(ext)) {
-      toast.error('Please upload a valid document (.xlsx, .xls, or .csv).');
+    if (!['xlsx', 'xls'].includes(ext)) {
+      toast.error('Please upload a valid document (.xlsx or .xls).');
       return;
     }
 
@@ -346,7 +346,7 @@ const BulkDispatchModal = ({ isOpen, onClose, user, products = [], godowns = [],
             </div>
             <div>
               <h2 className="text-xl font-bold text-slate-800">Bulk Dispatch Out</h2>
-              <p className="text-xs text-slate-500">Import multiple dispatch entries from an Excel or CSV file.</p>
+              <p className="text-xs text-slate-500">Import multiple dispatch entries from an Excel file.</p>
             </div>
           </div>
         </ModalHeader>
@@ -381,11 +381,11 @@ const BulkDispatchModal = ({ isOpen, onClose, user, products = [], godowns = [],
                   <Upload size={24} className="text-slate-500 group-hover:text-rose-500 transition-colors" />
                 </div>
                 <p className="text-sm font-semibold text-slate-700 mb-1">Click to upload document or drag and drop</p>
-                <p className="text-xs text-slate-400">Excel spreadsheets (.xlsx, .xls) or CSV files</p>
+                <p className="text-xs text-slate-400">Excel spreadsheets (.xlsx, .xls)</p>
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".xlsx,.xls,.csv"
+                  accept=".xlsx,.xls"
                   onChange={(e) => handleFile(e.target.files[0])}
                   className="hidden"
                 />

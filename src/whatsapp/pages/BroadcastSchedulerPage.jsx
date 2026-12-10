@@ -608,7 +608,7 @@ export default function BroadcastSchedulerPage() {
     }
   };
 
-  const handleDownloadSample = (format = "csv") => {
+  const handleDownloadSample = (format = "xlsx") => {
     downloadTable({
       rows: [
         ["display_name", "phone_number"],
@@ -992,7 +992,7 @@ export default function BroadcastSchedulerPage() {
 
   const recipientModes = [
     { id: "manual", label: "Single Contact Input", icon: UserPlus },
-    { id: "csv", label: "CSV Import / Bulk Upload", icon: FileSpreadsheet },
+    { id: "csv", label: "Excel Import / Bulk Upload", icon: FileSpreadsheet },
     { id: "chats", label: "Chat Contacts", icon: MessageSquare, count: chatContacts.length },
     { id: "converted", label: "VPR Customers", icon: Store, count: convertedClients.length },
     { id: "unconverted", label: "VPR Vendors", icon: Truck, count: unconvertedClients.length },
@@ -1529,9 +1529,9 @@ export default function BroadcastSchedulerPage() {
                     <div className="flex items-center gap-2.5 flex-1 min-w-0">
                       <FileSpreadsheet size={18} className="text-primary shrink-0" />
                       <div className="min-w-0">
-                        <p className="text-xs font-semibold text-slate-700">Bulk Contact CSV / Excel Upload</p>
+                        <p className="text-xs font-semibold text-slate-700">Bulk Contact Excel Upload</p>
                         <p className="text-[11px] text-slate-500 truncate">
-                          Upload CSV or Excel containing &quot;Name&quot; and &quot;Phone&quot; columns
+                          Upload Excel containing &quot;Name&quot; and &quot;Phone&quot; columns
                         </p>
                       </div>
                     </div>
@@ -1542,7 +1542,7 @@ export default function BroadcastSchedulerPage() {
                         </Button>
                       </FormatMenu>
                       <label className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg bg-primary text-primary-foreground text-xs font-medium cursor-pointer hover:bg-primary/90 transition-colors">
-                        <UploadCloud size={14} /> Import CSV / Excel
+                        <UploadCloud size={14} /> Import Excel
                         <input type="file" accept={SPREADSHEET_ACCEPT} onChange={handleFileUpload} className="hidden" />
                       </label>
                     </div>
@@ -1589,7 +1589,7 @@ export default function BroadcastSchedulerPage() {
                           ? "No vendors with a valid phone number found in Master."
                           : recipientMode === "chats"
                           ? "No chat inbox contacts found."
-                          : "No contacts available. Add contacts above or import a CSV."}
+                          : "No contacts available. Add contacts above or import an Excel file."}
                       </div>
                     ) : (
                       filteredContacts.map((contact) => {

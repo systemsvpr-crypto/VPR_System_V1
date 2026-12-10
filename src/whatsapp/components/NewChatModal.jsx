@@ -363,7 +363,7 @@ export default function NewChatModal({ templates, isSending, sendProgress, onClo
     });
   };
 
-  const handleDownloadSampleCsv = (format = "csv") => {
+  const handleDownloadSampleCsv = (format = "xlsx") => {
     downloadTable({
       rows: [
         ["phone_number", "display_name"],
@@ -699,7 +699,7 @@ export default function NewChatModal({ templates, isSending, sendProgress, onClo
                         </>
                       ) : (
                         <>
-                          <Upload size={13} /> Import CSV / Excel
+                          <Upload size={13} /> Import Excel
                         </>
                       )}
                       <input
@@ -713,7 +713,7 @@ export default function NewChatModal({ templates, isSending, sendProgress, onClo
                     </label>
                   </div>
                   <p className="text-[11px] text-slate-400 leading-relaxed">
-                    CSV / Excel columns: <code className="font-mono text-slate-600">phone_number</code> (required, with country
+                    Excel columns: <code className="font-mono text-slate-600">phone_number</code> (required, with country
                     code) and <code className="font-mono text-slate-600">display_name</code> (optional).
                   </p>
 
@@ -754,7 +754,7 @@ export default function NewChatModal({ templates, isSending, sendProgress, onClo
                         <p className="text-xs font-medium text-slate-600">
                           No imported contacts{bulkSearch ? ` for "${bulkSearch}"` : ""}
                         </p>
-                        <p className="text-[11px] text-slate-400">Import a CSV above to build your contact list.</p>
+                        <p className="text-[11px] text-slate-400">Import an Excel file above to build your contact list.</p>
                       </div>
                     ) : (
                       <>

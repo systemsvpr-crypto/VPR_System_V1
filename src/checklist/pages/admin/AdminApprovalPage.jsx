@@ -149,8 +149,9 @@ const getProofImages = (task) => {
 export default function AdminApprovalPage() {
   const { showToast } = useMagicToast();
   const { isReadOnly, canWrite: canAccessPage } = usePagePermission("checklist_approval");
-  const canWrite = canAccessPage && isAdminOrSuperAdmin();
+  // Admins approve everything; a designated approver only checklist submissions assigned to them.
   const [activeTab, setActiveTab] = useState("checklist");
+  const canWrite = canAccessPage && (isAdminOrSuperAdmin() || activeTab === "checklist");
   const [viewMode, setViewMode] = useState("pending"); // 'pending' or 'history'
   const [pendingTasks, setPendingTasks] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -276,8 +277,10 @@ export default function AdminApprovalPage() {
     const currentUserRole = (userRole || "").toLowerCase();
     const isFullAdmin = isAdminOrSuperAdmin(currentUserRole, currentUsername);
 
-    // Only admins and super admins review submissions.
-    const filteredData = isFullAdmin ? data || [] : [];
+    // Admins review everything; a designated approver only sees their own
+    // checklist submissions (the fetch is already scoped to them).
+    const filteredData =
+      isFullAdmin || activeTab === "checklist" ? data || [] : [];
 
     setPendingTasks(filteredData);
     setLoading(false);
@@ -671,7 +674,9 @@ export default function AdminApprovalPage() {
                     icon: BookCheck,
                     color: "bg-indigo-600",
                   },
-                ].map((tab) => (
+                ]
+                  .filter((tab) => tab.id === "checklist" || isAdminOrSuperAdmin())
+                  .map((tab) => (
                   <button
                     key={tab.id}
                     onClick={() => setActiveTab(tab.id)}

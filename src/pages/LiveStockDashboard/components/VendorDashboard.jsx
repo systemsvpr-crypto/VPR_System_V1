@@ -328,7 +328,7 @@ const VendorDashboard = () => {
       };
 
       await downloadExcelJsWorkbook(workbook, `Vendor_Dashboard_${new Date().toISOString().split('T')[0]}`, format);
-      toast.success(`${format === 'csv' ? 'CSV' : 'Excel'} exported successfully`);
+      toast.success(`Excel exported successfully`);
     } catch (err) {
       console.error(err);
       toast.error('Failed to export Excel');

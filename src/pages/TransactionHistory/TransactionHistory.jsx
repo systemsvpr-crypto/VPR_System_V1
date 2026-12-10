@@ -389,13 +389,13 @@ const TransactionHistory = () => {
     setPage(1);
   };
 
-  // Export to Excel / CSV
+  // Export to Excel
   const handleExport = async (fileFormat = 'xlsx') => {
     if (logs.length === 0) {
       toast.error('No transaction records to export');
       return;
     }
-    const toastId = toast.loading(`Generating ${fileFormat === 'csv' ? 'CSV' : 'Excel'} export...`);
+    const toastId = toast.loading(`Generating Excel export...`);
     try {
       await exportAuditLogsToExcel(logs, fileFormat);
       toast.success('Transaction history exported successfully', { id: toastId });

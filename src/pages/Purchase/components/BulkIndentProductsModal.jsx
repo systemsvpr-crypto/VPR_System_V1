@@ -217,8 +217,8 @@ const BulkIndentProductsModal = ({ isOpen, onClose, user, products = [], godowns
   const handleFile = (file) => {
     if (!file) return;
     const ext = file.name.split('.').pop().toLowerCase();
-    if (!['xlsx', 'xls', 'csv'].includes(ext)) {
-      toast.error('Please upload a valid document (.xlsx, .xls, or .csv).');
+    if (!['xlsx', 'xls'].includes(ext)) {
+      toast.error('Please upload a valid document (.xlsx or .xls).');
       return;
     }
 
@@ -487,7 +487,7 @@ const BulkIndentProductsModal = ({ isOpen, onClose, user, products = [], godowns
     const ws = XLSX.utils.aoa_to_sheet([['Indent Date', 'Vendor Name', 'Godown Name', 'Remarks', 'Product Name', 'Quantity', 'Unit', 'Rate']]);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Format_Headers');
-    XLSX.writeFile(wb, 'Indent_Bulk_Import_Headers_Only.csv');
+    XLSX.writeFile(wb, 'Indent_Bulk_Import_Headers_Only.xlsx');
   };
 
   const handleDownloadTemplate = (fileFormat = 'xlsx') => {
@@ -549,7 +549,7 @@ const BulkIndentProductsModal = ({ isOpen, onClose, user, products = [], godowns
               </div>
               <div>
                 <h2 className="text-xl font-bold text-slate-800">Bulk Upload Indent / Orders</h2>
-                <p className="text-xs text-slate-500">Import orders via Excel or CSV. Order numbers will be auto-generated for each unique date & vendor.</p>
+                <p className="text-xs text-slate-500">Import orders via Excel. Order numbers will be auto-generated for each unique date & vendor.</p>
               </div>
             </div>
           </ModalHeader>
@@ -587,11 +587,11 @@ const BulkIndentProductsModal = ({ isOpen, onClose, user, products = [], godowns
                     <Upload size={24} className="text-slate-500 group-hover:text-primary transition-colors" />
                   </div>
                   <p className="text-sm font-semibold text-slate-700 mb-1">Click to upload document or drag and drop</p>
-                  <p className="text-xs text-slate-400">Excel spreadsheets (.xlsx, .xls) or CSV files</p>
+                  <p className="text-xs text-slate-400">Excel spreadsheets (.xlsx, .xls)</p>
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept=".xlsx,.xls,.csv"
+                    accept=".xlsx,.xls"
                     onChange={(e) => handleFile(e.target.files[0])}
                     className="hidden"
                   />

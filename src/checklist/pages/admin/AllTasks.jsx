@@ -177,6 +177,15 @@ const renderAdminRemark = (task) => {
     );
   }
 
+  // Awaiting the approver chosen at assign time
+  if (task.approver && task.submission_date && !task.admin_done) {
+    return (
+      <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-orange-100 text-orange-700 w-fit">
+        Pending approval · {task.approver}
+      </span>
+    );
+  }
+
   // 3. Explicit admin remark
   if (task.admin_remark) {
     return (
@@ -534,6 +543,7 @@ const AllTasks = () => {
             { id: "department", label: "Dept" },
             { id: "given_by", label: "Given By" },
             { id: "name", label: "Name" },
+            { id: "approver", label: "Approval" },
             { id: "submission_date", label: "Last Activity" },
             { id: "planned_date", label: "Planned" },
             { id: "frequency", label: "Freq" },
@@ -1515,8 +1525,11 @@ const AllTasks = () => {
               .replace("Z", "+05:30"),
             [remarksField]: remarksData[id] || null,
             status: rawStatus,
-            // Checklist has no approval step: doer submits => final done.
-            admin_done: activeTab === "checklist",
+            // Checklist: final done unless an approver was chosen at assign
+            // time — then it stays "Pending Approval" until they approve.
+            admin_done:
+              activeTab === "checklist" &&
+              !tasks.find((t) => String(t.id) === String(id))?.approver,
           };
 
           if (isExtension && extendedDateData[id]) {
@@ -2169,13 +2182,13 @@ const AllTasks = () => {
                                                 : task.status === "Approved" ||
                                                     task.status === "Completed"
                                                   ? "bg-green-100 text-green-800"
-                                                  : (!task.admin_done && activeTab !== "checklist") &&
+                                                  : (!task.admin_done && (activeTab !== "checklist" || !!task.approver)) &&
                                                       task.submission_date
                                                     ? "bg-orange-100 text-orange-800"
                                                     : "bg-gray-100 text-gray-800"
                                             }`}
                                           >
-                                            {(!task.admin_done && activeTab !== "checklist") &&
+                                            {(!task.admin_done && (activeTab !== "checklist" || !!task.approver)) &&
                                             task.submission_date
                                               ? "Pending Approval"
                                               : task.status}
@@ -2483,7 +2496,7 @@ const AllTasks = () => {
                                                         "approved" ||
                                                       task[header.id] ===
                                                         "Completed"
-                                                    ? (task.admin_done || activeTab === "checklist")
+                                                    ? (task.admin_done || (activeTab === "checklist" && !task.approver))
                                                       ? "bg-green-100 text-green-800"
                                                       : "bg-orange-100 text-orange-800"
                                                     : task[header.id] ===
@@ -2530,7 +2543,7 @@ const AllTasks = () => {
                                                         "done" ||
                                                       task[header.id] ===
                                                         "Completed") &&
-                                                    (!task.admin_done && activeTab !== "checklist")
+                                                    (!task.admin_done && (activeTab !== "checklist" || !!task.approver))
                                                   ? "Pending Approval"
                                                   : showHistory &&
                                                       (task[header.id] ===
@@ -2541,10 +2554,21 @@ const AllTasks = () => {
                                                           "done" ||
                                                         task[header.id] ===
                                                           "Completed") &&
-                                                      (task.admin_done || activeTab === "checklist")
+                                                      (task.admin_done || (activeTab === "checklist" && !task.approver))
                                                     ? "Approved"
                                                     : task[header.id]}
                                             </span>
+                                          )
+                                        ) : header.id === "approver" ? (
+                                          task.approver ? (
+                                            <span
+                                              className={`px-2 py-0.5 rounded-full text-xs font-medium ${task.admin_done && task.submission_date ? "bg-green-100 text-green-800" : "bg-amber-100 text-amber-800"}`}
+                                              title={task.admin_done && task.submission_date ? "Approved" : "Needs approval"}
+                                            >
+                                              {task.approver}
+                                            </span>
+                                          ) : (
+                                            "-"
                                           )
                                         ) : header.id === "enable_reminders" ||
                                           header.id === "require_attachment" ||
@@ -3230,7 +3254,7 @@ const AllTasks = () => {
                                           task.status === "done" ||
                                           task.status === "approved" ||
                                           task.status === "Completed"
-                                            ? (task.admin_done || activeTab === "checklist")
+                                            ? (task.admin_done || (activeTab === "checklist" && !task.approver))
                                               ? "bg-green-100 text-green-800"
                                               : "bg-orange-100 text-orange-800"
                                             : task.status?.toLowerCase() ===
@@ -3241,7 +3265,7 @@ const AllTasks = () => {
                                               : "bg-gray-100 text-gray-800"
                                         }`}
                                       >
-                                        {(!task.admin_done && activeTab !== "checklist") &&
+                                        {(!task.admin_done && (activeTab !== "checklist" || !!task.approver)) &&
                                         task.submission_date
                                           ? "Pending Approval"
                                           : task.status?.toLowerCase() ===

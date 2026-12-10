@@ -186,7 +186,7 @@ const Sales = () => {
 
   useEffect(() => { loadData(); }, [loadData]);
 
-  const exportOrdersCSV = async (fileFormat = 'csv') => {
+  const exportOrdersCSV = async (fileFormat = 'xlsx') => {
     const toastId = toast.loading('Exporting orders...');
     try {
       const res = await getOrdersPage({
@@ -203,20 +203,40 @@ const Sales = () => {
         toast.error('No orders to export.', { id: toastId });
         return;
       }
+      // One row per order item, so item name / qty / rate / godown are visible.
+      // Order-level Total Amount is shown only on the first row of each order.
       const rows = [
-        ['Order Date', 'Order No.', 'Customer', 'Type', 'Items', 'Total Amount', 'Created'],
+        ['Order Date', 'Order No.', 'Customer', 'Type', 'Item Name', 'Quantity', 'Unit', 'Rate', 'Godown', 'Item Amount', 'Total Amount', 'Created'],
       ];
       data.forEach(o => {
         const items = o.sales_order_items || [];
-        rows.push([
+        const base = [
           new Date(o.order_date).toLocaleDateString('en-IN'),
           o.order_number || '',
           o.customers?.name || '',
           o.process_type === 'skip_delivered' ? 'Skip' : o.process_type === 'direct' ? 'Direct' : 'Process',
-          items.length,
-          Number(o.total_amount).toFixed(2),
-          new Date(o.created_at).toLocaleDateString('en-IN'),
-        ]);
+        ];
+        const created = new Date(o.created_at).toLocaleDateString('en-IN');
+        const total = Number(o.total_amount).toFixed(2);
+        if (items.length === 0) {
+          rows.push([...base, '', '', '', '', '', '', total, created]);
+          return;
+        }
+        items.forEach((it, idx) => {
+          const qty = Number(it.quantity || 0);
+          const rate = Number(it.unit_price || 0);
+          rows.push([
+            ...base,
+            it.products?.name || '',
+            qty,
+            it.products?.unit || '',
+            rate,
+            it.godowns?.name || '',
+            Number((qty * rate).toFixed(2)),
+            idx === 0 ? total : '',
+            created,
+          ]);
+        });
       });
       downloadTable({
         rows,
