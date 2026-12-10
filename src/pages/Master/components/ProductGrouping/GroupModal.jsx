@@ -189,7 +189,7 @@ const GroupModal = ({ isOpen, onClose, user, onSuccess, editingGroup, onDelete }
           <ModalBody>
             {isBrandCategoryGroup ? (
               <div className="space-y-3">
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-sm font-medium text-slate-700 mb-1">Brand Name <span className="text-red-500">*</span></label>
                     <Input

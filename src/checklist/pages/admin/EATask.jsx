@@ -282,7 +282,7 @@ function TaskCard({
         </div>
 
         {/* Date, Time & Duration */}
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="relative">
             <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wide">
               Planned Date <span className="text-red-500">*</span>

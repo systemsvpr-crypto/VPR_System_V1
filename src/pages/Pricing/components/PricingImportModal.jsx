@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import Papa from 'papaparse';
+import { parseSpreadsheetFile, isSpreadsheetFile, SPREADSHEET_ACCEPT } from '@/lib/spreadsheetIO';
 import { Upload, FileText, CheckCircle2, AlertTriangle, AlertCircle, RotateCw, X, Layers, PlusCircle, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { createPricingGroup, updatePricingGroup } from '../../../services/pricingService';
@@ -39,37 +39,33 @@ export const PricingImportModal = ({
     const selectedFile = e.target.files?.[0];
     if (!selectedFile) return;
 
-    if (!selectedFile.name.toLowerCase().endsWith('.csv')) {
-      toast.error('Please upload a valid CSV file.');
+    if (!isSpreadsheetFile(selectedFile)) {
+      toast.error('Please upload a valid CSV or Excel (.xlsx, .xls) file.');
       return;
     }
 
     setFile(selectedFile);
     setParsing(true);
 
-    Papa.parse(selectedFile, {
-      header: true,
-      skipEmptyLines: true,
-      transformHeader: (header) => header.trim(),
-      complete: (results) => {
+    parseSpreadsheetFile(selectedFile, { transformHeader: (header) => header.trim() })
+      .then((results) => {
         setParsing(false);
         if (results.errors && results.errors.length > 0) {
-          console.warn('CSV Parse warnings:', results.errors);
+          console.warn('File parse warnings:', results.errors);
         }
         if (!results.data || results.data.length === 0) {
-          toast.error('The selected CSV file is empty.');
+          toast.error('The selected file is empty.');
           setFile(null);
           return;
         }
         setParsedRows(results.data);
-      },
-      error: (err) => {
+      })
+      .catch((err) => {
         setParsing(false);
-        console.error('CSV Parse Error:', err);
-        toast.error('Failed to parse CSV file: ' + err.message);
+        console.error('File Parse Error:', err);
+        toast.error('Failed to parse file: ' + err.message);
         setFile(null);
-      },
-    });
+      });
   };
 
   const activeRanks = useMemo(() => (ranks || []).filter((r) => r.is_active !== false), [ranks]);
@@ -181,7 +177,7 @@ export const PricingImportModal = ({
 
     const totalToProcess = analyzedRows.toCreate.length + analyzedRows.toUpdate.length;
     if (totalToProcess === 0) {
-      toast.error('No valid pricing groups found in the CSV.');
+      toast.error('No valid pricing groups found in the file.');
       return;
     }
 
@@ -268,7 +264,7 @@ export const PricingImportModal = ({
               Bulk Import Pricing Groups & Rank Rates
             </ModalTitle>
             <ModalDescription className="text-xs text-slate-500">
-              Upload a CSV file to create new pricing groups or update rank rates for existing groups.
+              Upload a CSV or Excel file to create new pricing groups or update rank rates for existing groups.
             </ModalDescription>
           </div>
         </ModalHeader>
@@ -280,7 +276,7 @@ export const PricingImportModal = ({
               <input
                 type="file"
                 id="pricing-csv-file-input"
-                accept=".csv"
+                accept={SPREADSHEET_ACCEPT}
                 onChange={handleFileChange}
                 className="hidden"
               />
@@ -293,7 +289,7 @@ export const PricingImportModal = ({
                 </div>
                 <div>
                   <span className="text-sm font-semibold text-primary hover:underline">
-                    Click to select CSV file
+                    Click to select CSV / Excel file
                   </span>
                   <p className="text-xs text-slate-500 mt-1">
                     Columns: Group Name, {activeRanks.map(r => `${r.rank_name} Rate (₹)`).join(', ')}
@@ -329,14 +325,14 @@ export const PricingImportModal = ({
           {parsing && (
             <div className="flex items-center justify-center py-6 text-slate-500 text-xs gap-2">
               <RotateCw size={15} className="animate-spin text-primary" />
-              Parsing CSV file...
+              Parsing file...
             </div>
           )}
 
           {/* Results Summary */}
           {file && !parsing && parsedRows.length > 0 && (
             <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="p-3 bg-amber-50/60 border border-amber-200 rounded-xl flex items-center gap-2.5">
                   <RefreshCw size={18} className="text-amber-600 shrink-0" />
                   <div>
@@ -364,7 +360,7 @@ export const PricingImportModal = ({
                   <h4 className="text-xs font-semibold text-slate-700 mb-2">
                     Pricing Preview ({analyzedRows.toUpdate.length + analyzedRows.toCreate.length} Groups)
                   </h4>
-                  <div className="border border-slate-200 rounded-lg overflow-hidden max-h-56 overflow-y-auto">
+                  <div className="border border-slate-200 rounded-lg overflow-hidden max-h-56 overflow-y-auto overflow-x-auto">
                     <table className="w-full text-left text-xs border-collapse">
                       <thead className="bg-slate-50 border-b border-slate-200 sticky top-0 text-slate-600 font-semibold">
                         <tr>

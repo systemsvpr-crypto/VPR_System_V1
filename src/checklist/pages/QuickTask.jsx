@@ -39,6 +39,7 @@ import {
   fetchDelegationData,
 } from "../redux/api/quickTaskApi";
 import { exportTasksToExcel } from "../utils/taskExportUtils";
+import FormatMenu from "@/components/FormatMenu";
 import { assignTaskInTable } from "../redux/slice/assignTaskSlice";
 import {
   maintenanceData,
@@ -1679,7 +1680,7 @@ export default function QuickTask() {
     }
   };
 
-  const handleExportToExcel = async () => {
+  const handleExportToExcel = async (format = "xlsx") => {
     try {
       setIsExporting(true);
 
@@ -1796,9 +1797,10 @@ export default function QuickTask() {
         tasks: tasksToExport,
         tab: activeTab,
         filterSummary,
+        format,
       });
 
-      showToast(`Successfully exported ${count} task(s) to Excel!`, "success");
+      showToast(`Successfully exported ${count} task(s) to ${format === "csv" ? "CSV" : "Excel"}!`, "success");
     } catch (error) {
       console.error("Export error:", error);
       showToast(error.message || "Failed to export tasks to Excel.", "error");
@@ -2093,11 +2095,11 @@ export default function QuickTask() {
                   </button>
                 )}
 
+                <FormatMenu onSelect={handleExportToExcel} disabled={isExporting}>
                 <button
-                  onClick={handleExportToExcel}
                   disabled={isExporting}
                   className="flex items-center gap-2 px-4 py-1.5 bg-emerald-600 text-white text-xs font-black rounded-full hover:bg-emerald-700 transition-all shadow-md animate-in fade-in zoom-in duration-300 transform active:scale-95 flex-shrink-0 disabled:opacity-60 disabled:cursor-not-allowed"
-                  title="Export tasks to Excel spreadsheet"
+                  title="Export tasks to Excel or CSV"
                 >
                   {isExporting ? (
                     <>
@@ -2110,11 +2112,12 @@ export default function QuickTask() {
                       <span>
                         {selectedTasks.length > 0
                           ? `Export Selected (${selectedTasks.length})`
-                          : "Export to Excel"}
+                          : "Export"}
                       </span>
                     </>
                   )}
                 </button>
+                </FormatMenu>
               </div>
 
               <div className="flex bg-gray-100 p-1 rounded-xl shadow-inner w-full sm:w-auto overflow-x-auto no-scrollbar">
@@ -2941,7 +2944,7 @@ export default function QuickTask() {
                                     }
                                   />
                                 </div>
-                                <div className="grid grid-cols-2 gap-4">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                   <div className="space-y-1">
                                     <span className="text-[9px] font-black text-gray-400 uppercase tracking-widest">
                                       Resource
@@ -3362,7 +3365,7 @@ export default function QuickTask() {
                           className="w-full px-3 py-2 bg-gray-50/50 border border-gray-200 rounded-lg text-sm font-medium focus:border-blue-400 outline-none transition-all"
                         />
                       </div>
-                      <div className="grid grid-cols-2 gap-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div className="space-y-1.5">
                           <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">
                             Reminder
@@ -3794,7 +3797,7 @@ export default function QuickTask() {
                       className="w-full px-3 py-2 bg-gray-50/50 border border-gray-200 rounded-lg text-sm font-medium focus:border-blue-400 outline-none transition-all"
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="space-y-1.5">
                       <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">
                         Reminder

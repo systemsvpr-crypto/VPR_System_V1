@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Factory, ArrowLeftRight, Truck, Package, Warehouse, Download, PackagePlus, Search, X, CalendarClock } from 'lucide-react';
-import * as XLSX from 'xlsx';
+import FormatMenu from '@/components/FormatMenu';
+import { downloadTable } from '@/lib/spreadsheetIO';
 import toast from 'react-hot-toast';
 import useAuthStore from '../../store/authStore';
 import { getAllProducts, getAllGodowns, getAllProductStock } from '../../services/masterService';
@@ -294,7 +295,7 @@ const StockManagement = () => {
   // current page) — same columns and Type/Lift-Dispatch/Qty-sign conventions
   // as the on-screen table, so the file reads exactly like what's shown.
   const IN_TYPES = ['OPEN_STOCK', 'IN_FACTORY', 'TRANSFER_IN', 'ADJUSTMENT_IN', 'PURCHASE_IN', 'PURCHASE_IN(TPT)'];
-  const handleExport = async () => {
+  const handleExport = async (fileFormat = 'xlsx') => {
     if (totalTransactions === 0) {
       toast.error('No transactions to export.');
       return;
@@ -321,10 +322,12 @@ const StockManagement = () => {
         'Qty': `${IN_TYPES.includes(t.txn_type) ? '+' : '-'}${formatQty(t.qty)}`,
         'Balance': exportBalances[t.txn_id] ? formatQty(isGodownScope ? exportBalances[t.txn_id].godown : exportBalances[t.txn_id].product) : '',
       }));
-      const ws = XLSX.utils.json_to_sheet(rows);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'Transaction History');
-      XLSX.writeFile(wb, `Transaction_History_${new Date().toISOString().split('T')[0]}.xlsx`);
+      downloadTable({
+        rows,
+        filename: `Transaction_History_${new Date().toISOString().split('T')[0]}`,
+        format: fileFormat,
+        sheetName: 'Transaction History',
+      });
       toast.success('Transactions exported', { id: toastId });
     } catch {
       toast.error('Failed to export transactions', { id: toastId });
@@ -384,13 +387,14 @@ const StockManagement = () => {
                 </button>
               )}
             </div>
-            <button
-              type="button"
-              onClick={handleExport}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline shrink-0"
-            >
-              <Download size={14} /> Export
-            </button>
+            <FormatMenu onSelect={handleExport}>
+              <button
+                type="button"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline shrink-0"
+              >
+                <Download size={14} /> Export
+              </button>
+            </FormatMenu>
           </div>
         </div>
         {selectedTransactions.length > 0 && (

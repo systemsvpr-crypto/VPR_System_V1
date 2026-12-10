@@ -10,11 +10,13 @@
 //
 // Delegation and EA tasks are one row per task, listed directly.
 import supabase from "../../SupabaseClient";
+import { isAdminOrSuperAdmin } from "../../utils/roleUtils";
 import { CHECKLIST_PENDING_FILTER } from "./checkListApi";
 import { DELEGATION_PENDING_FILTER } from "./delegationApi";
 import {
   applyDateFilter,
   chunk,
+  currentRole,
   currentUserName,
   fetchAllRows,
   fetchRowRange,
@@ -255,17 +257,22 @@ export const deleteDelegationTasksApi = async (tasks) => {
 // ── Checklist approvals (AdminApprovalPage.jsx) ────────────────────────────
 
 // Submitted, not-yet-approved occurrences, newest submission first.
+// Only the approver chosen when the task was assigned sees it; full admins see all.
 export const fetchPendingChecklistApprovals = async () => {
-  const rows = await fetchAllRows(() =>
-    supabase
+  const me = currentUserName();
+  const isFullAdmin = isAdminOrSuperAdmin(currentRole(), me);
+  const rows = await fetchAllRows(() => {
+    let q = supabase
       .from("checklist")
       .select("*")
       .not("submission_date", "is", null)
       .not("admin_done", "is", true)
-      .or("status.is.null,status.neq.rejected")
+      .or("status.is.null,status.neq.rejected");
+    if (!isFullAdmin) q = q.eq("approver", me);
+    return q
       .order("submission_date", { ascending: false })
-      .order("task_id", { ascending: false }),
-  );
+      .order("task_id", { ascending: false });
+  });
   return rows.map((r) => ({ ...r, submission_timestamp: r.submission_date }));
 };
 

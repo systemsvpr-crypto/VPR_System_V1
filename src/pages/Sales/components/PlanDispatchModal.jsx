@@ -273,7 +273,7 @@ const PlanDispatchModal = ({ isOpen, onClose, item, godowns, user, onSave }) => 
         <ModalBody className="flex flex-col gap-5 p-4">
 
           {/* ── Quantity summary strip (full width) ── */}
-          <div className="grid grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <QtyCard label="Ordered" value={orderedQty} color="blue" icon={Package} />
             <QtyCard label="Planned" value={totalPlanned} color="emerald" icon={ClipboardList}
               sub={activePlans.length > 0 ? `${activePlans.length} plan(s)` : undefined} />
@@ -294,7 +294,7 @@ const PlanDispatchModal = ({ isOpen, onClose, item, godowns, user, onSave }) => 
           )}
 
           {/* ── Two-column body: LEFT = controls, RIGHT = existing plans ── */}
-          <div className="grid grid-cols-2 gap-5 items-start">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
 
             {/* ════ LEFT COLUMN ════ */}
             <div className="flex flex-col gap-4">

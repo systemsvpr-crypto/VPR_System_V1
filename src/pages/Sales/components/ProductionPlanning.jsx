@@ -18,6 +18,8 @@ import { useConfirm } from '@/hooks/useConfirm';
 import ProductImsModal, { ImsButton } from '@/components/ProductImsModal';
 import ProductionPrintModal from './ProductionPrintModal';
 import RecordProductionModal from './RecordProductionModal';
+import FormatMenu from '@/components/FormatMenu';
+import { downloadTable } from '@/lib/spreadsheetIO';
 
 const ALL_LOCATIONS = 'ALL';
 const UNASSIGNED_LOCATION = 'UNASSIGNED';
@@ -469,17 +471,9 @@ const computeProductionPlan = ({
 };
 
 /* ─── CSV Export ────────────────────────────────────────── */
-const csvCell = (c) => `"${String(c ?? '').replace(/"/g, '""')}"`;
-const downloadCsv = (rows, filename) => {
-  const csv = rows.map(r => r.map(csvCell).join(',')).join('\n');
-  const blob = new Blob([csv], { type: 'text/csv' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-};
+// fileFormat: 'csv' | 'xlsx' — the filename's extension is swapped to match.
+const downloadCsv = (rows, filename, fileFormat = 'csv', sheetName = 'Sheet1') =>
+  downloadTable({ rows: rows.map(r => r.map(c => c ?? '')), filename, format: fileFormat, sheetName });
 
 /* ──────────────────────────────────────────────────────────
    Main Component
@@ -857,7 +851,7 @@ const ProductionPlanning = ({ godowns = [], products: propProducts = [], user, o
     toast.success('Reset to minimum production quantities.');
   };
 
-  const handleExportCsv = () => {
+  const handleExportCsv = (fileFormat = 'csv') => {
     if (visibleItems.length === 0) {
       toast.error('Nothing to export under current filters.');
       return;
@@ -938,7 +932,7 @@ const ProductionPlanning = ({ godowns = [], products: propProducts = [], user, o
     });
 
     const stamp = new Date().toISOString().slice(0, 10);
-    downloadCsv(rows, `production_planning_${stamp}.csv`);
+    downloadCsv(rows, `production_planning_${stamp}.csv`, fileFormat, 'Production Planning');
   };
 
   const openRecordModalForSelected = () => {
@@ -1222,10 +1216,12 @@ const ProductionPlanning = ({ godowns = [], products: propProducts = [], user, o
               </Button>
             )}
 
-            <Button variant="outline" size="sm" onClick={handleExportCsv} className="h-8 gap-1.5 px-2.5 text-xs">
-              <Download size={13} />
-              <span>Export CSV</span>
-            </Button>
+            <FormatMenu onSelect={handleExportCsv}>
+              <Button variant="outline" size="sm" className="h-8 gap-1.5 px-2.5 text-xs">
+                <Download size={13} />
+                <span>Export</span>
+              </Button>
+            </FormatMenu>
 
             <Button variant="outline" size="sm" onClick={() => setPrintOpen(true)} className="h-8 gap-1.5 px-2.5 text-xs">
               <Printer size={13} />

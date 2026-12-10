@@ -223,6 +223,8 @@ const toTaskRow = (t, table) => {
     priority: normalizePriority(t.priority),
   };
   if (t.status !== undefined) row.status = t.status;
+  // Checklist only: who must approve the doer's submission (null = doer's done is final).
+  if (table === "checklist" && t.approver) row.approver = t.approver;
   return row;
 };
 
@@ -282,6 +284,7 @@ export const insertChecklistTemplatesApi = async (rules = []) => {
       priority: r.priority || null,
       enable_reminder: !!r.enableReminders,
       require_attachment: !!r.requireAttachment,
+      ...(r.approver ? { approver: r.approver } : {}),
     };
   });
   const inserted = [];

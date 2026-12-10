@@ -106,7 +106,7 @@ const GroupTable = ({ groups, totalItems, loading, onEdit, onDelete, searchTerm,
                 <td colSpan={userCanEdit ? 4 : 3} className="px-0 py-0">
                   <div className="bg-slate-50 border-t border-slate-100">
                     {g.allProducts && g.allProducts.length > 0 ? (
-                      <table className="w-full text-xs">
+                      <div className="overflow-x-auto"><table className="w-full text-xs">
                         <tbody className="divide-y divide-slate-100">
                           {g.allProducts.map(m => (
                             <tr key={m.id} className="hover:bg-white transition-colors">
@@ -114,7 +114,7 @@ const GroupTable = ({ groups, totalItems, loading, onEdit, onDelete, searchTerm,
                             </tr>
                           ))}
                         </tbody>
-                      </table>
+                      </table></div>
                     ) : (
                       <p className="px-4 py-3 text-sm text-slate-400 text-center">No products in this group.</p>
                     )}

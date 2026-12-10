@@ -29,6 +29,8 @@ import TransporterTable from './components/TransporterTable';
 import TransporterModal from './components/TransporterModal';
 import GroupTable from './components/ProductGrouping/GroupTable';
 import { TabSwitcher } from '@/components/StandardButtons';
+import FormatMenu from '@/components/FormatMenu';
+import { downloadTable } from '@/lib/spreadsheetIO';
 import GroupModal from './components/ProductGrouping/GroupModal';
 import BulkImportEntityModal, { CUSTOMER_CONFIG, VENDOR_CONFIG, TRANSPORTER_CONFIG } from './components/BulkImportEntityModal';
 import RankTable from './components/RankTable';
@@ -399,8 +401,8 @@ const Master = () => {
     }
   };
 
-  // Exports every product matching current search + filters (all pages) as CSV.
-  const exportProductsCSV = async () => {
+  // Exports every product matching current search + filters (all pages) as CSV or Excel.
+  const exportProductsCSV = async (fileFormat = 'csv') => {
     const toastId = toast.loading('Exporting products...');
     try {
       const termLower = debouncedSearch.toLowerCase();
@@ -447,14 +449,12 @@ const Master = () => {
           created,
         ]);
       });
-      const csv = rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
-      const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `products_export_${new Date().toISOString().slice(0, 10)}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
+      downloadTable({
+        rows,
+        filename: `products_export_${new Date().toISOString().slice(0, 10)}`,
+        format: fileFormat,
+        sheetName: 'Products',
+      });
       toast.success('Products exported', { id: toastId });
     } catch (err) {
       toast.error('Failed to export products', { id: toastId });
@@ -850,9 +850,11 @@ const Master = () => {
                       </Button>
                     )}
                     {activeTab === 'products' && (
-                      <Button onClick={exportProductsCSV} disabled={totalItems === 0} variant="outline" className="gap-2 px-3 h-8 text-sm font-medium shrink-0">
-                        <Download size={15} /><span>Export CSV</span>
-                      </Button>
+                      <FormatMenu onSelect={exportProductsCSV} disabled={totalItems === 0}>
+                        <Button disabled={totalItems === 0} variant="outline" className="gap-2 px-3 h-8 text-sm font-medium shrink-0">
+                          <Download size={15} /><span>Export</span>
+                        </Button>
+                      </FormatMenu>
                     )}
                     {activeTab !== 'product-grouping' && !(activeTab === 'godowns' && godownTypeFilter === 'Transporter') && (
                       <Button onClick={() => {

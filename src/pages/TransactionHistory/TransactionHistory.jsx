@@ -31,6 +31,7 @@ import {
 } from '../../services/auditService';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
+import FormatMenu from '@/components/FormatMenu';
 import { Dropdown } from '@/components/ui/dropdown';
 import { DatePicker } from '@/components/ui/date-picker';
 import Pagination from '@/components/ui/pagination';
@@ -388,15 +389,15 @@ const TransactionHistory = () => {
     setPage(1);
   };
 
-  // Export to Excel
-  const handleExport = async () => {
+  // Export to Excel / CSV
+  const handleExport = async (fileFormat = 'xlsx') => {
     if (logs.length === 0) {
       toast.error('No transaction records to export');
       return;
     }
-    const toastId = toast.loading('Generating Excel export...');
+    const toastId = toast.loading(`Generating ${fileFormat === 'csv' ? 'CSV' : 'Excel'} export...`);
     try {
-      await exportAuditLogsToExcel(logs);
+      await exportAuditLogsToExcel(logs, fileFormat);
       toast.success('Transaction history exported successfully', { id: toastId });
     } catch (err) {
       console.error('Export error:', err);
@@ -460,16 +461,17 @@ const TransactionHistory = () => {
             Refresh
           </Button>
 
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleExport}
-            disabled={loading || logs.length === 0}
-            className="h-9 px-3 gap-1.5 border-slate-200 text-slate-700 hover:bg-slate-50 shadow-xs"
-          >
-            <Download size={15} />
-            Export Excel
-          </Button>
+          <FormatMenu onSelect={handleExport} disabled={loading || logs.length === 0}>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={loading || logs.length === 0}
+              className="h-9 px-3 gap-1.5 border-slate-200 text-slate-700 hover:bg-slate-50 shadow-xs"
+            >
+              <Download size={15} />
+              Export
+            </Button>
+          </FormatMenu>
         </div>
       </div>
 

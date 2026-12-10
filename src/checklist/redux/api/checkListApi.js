@@ -81,6 +81,7 @@ const toRow = (tpl, due, comp) => {
     image_urls: comp?.image_urls || null,
     image_location_data: comp?.image_location_data || null,
     next_extend_date: comp?.next_extend_date || null,
+    approver: tpl.approver || null,
     admin_done: comp?.admin_done || false,
     admin_approved_by: comp?.admin_approved_by || null,
     admin_approval_date: comp?.admin_approval_date || null,
@@ -267,7 +268,9 @@ export const submitChecklistApi = async (items = []) => {
         status: item.status || "yes",
         remark: item.remarks ?? item.remark ?? null,
         submission_date: nowIST(),
-        admin_done: true, // no approval step: submitted = final done
+        // No approver chosen at assign time: submitted = final done.
+        // Otherwise it waits for that approver on the Approval page.
+        admin_done: !tpl.approver,
         rejection_reason: null,
       };
       if (item.image) {
@@ -288,11 +291,16 @@ export const submitChecklistApi = async (items = []) => {
       updated.push(toRow(tpl, occ.due, data));
       continue;
     }
+    const { data: cur } = await supabase
+      .from("checklist")
+      .select("approver")
+      .eq("task_id", taskId)
+      .maybeSingle();
     const updates = {
       status: item.status || "yes",
       remark: item.remarks ?? item.remark ?? null,
       submission_date: nowIST(),
-      admin_done: true, // no approval step: submitted = final done
+      admin_done: !cur?.approver, // approver set → waits for approval
     };
     if (item.image) {
       const urls = await uploadProofFiles(BUCKET, taskId, [item.image]);

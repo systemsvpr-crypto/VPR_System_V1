@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { Store, Search, Download, FileText, Loader2, RotateCcw, ChevronLeft, ChevronRight, ArrowLeft, Package, UserCheck, Clock, CheckCircle2, Truck } from 'lucide-react';
 import toast from 'react-hot-toast';
 import ExcelJS from 'exceljs';
+import { downloadExcelJsWorkbook } from '@/lib/spreadsheetIO';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { getVendorDashboardData } from '../../../services/purchaseService';
@@ -257,7 +258,7 @@ const VendorDashboard = () => {
   const rangeEnd = Math.min(currentPage * effectivePageSize, totalItems);
 
   // Excel Export
-  const handleExportExcel = async () => {
+  const handleExportExcel = async (format = 'xlsx') => {
     setExportingExcel(true);
     try {
       const workbook = new ExcelJS.Workbook();
@@ -326,15 +327,8 @@ const VendorDashboard = () => {
         fgColor: { argb: 'FFF1F5F9' },
       };
 
-      const buffer = await workbook.xlsx.writeBuffer();
-      const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `Vendor_Dashboard_${new Date().toISOString().split('T')[0]}.xlsx`;
-      a.click();
-      window.URL.revokeObjectURL(url);
-      toast.success('Excel exported successfully');
+      await downloadExcelJsWorkbook(workbook, `Vendor_Dashboard_${new Date().toISOString().split('T')[0]}`, format);
+      toast.success(`${format === 'csv' ? 'CSV' : 'Excel'} exported successfully`);
     } catch (err) {
       console.error(err);
       toast.error('Failed to export Excel');

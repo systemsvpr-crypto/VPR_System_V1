@@ -472,7 +472,7 @@ const IndentModal = ({ isOpen, onClose, user, onSuccess, editingIndent, products
           </ModalHeader>
           <form onSubmit={handleSubmit} noValidate className="flex flex-col flex-1 min-h-0 overflow-hidden">
             <ModalBody>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">Indent Date <span className="text-red-500">*</span></label>
                   <DatePicker
@@ -536,9 +536,9 @@ const IndentModal = ({ isOpen, onClose, user, onSuccess, editingIndent, products
                     const rowErr = errors.rowErrors?.[i] || {};
 
                     return (
-                      <div key={i} className="grid grid-cols-[repeat(16,minmax(0,1fr))] gap-2 items-start">
+                      <div key={i} className="grid grid-cols-2 md:grid-cols-[repeat(16,minmax(0,1fr))] gap-2 items-start">
                         {/* 1. Product (Group Name dropdown hidden; group_id auto-resolved & submitted in background) */}
-                        <div className="col-span-7">
+                        <div className="col-span-2 md:col-span-7">
                           <label className="block text-xs font-medium text-slate-500 mb-1">
                             Product <span className="text-red-500">*</span>
                           </label>
@@ -557,7 +557,7 @@ const IndentModal = ({ isOpen, onClose, user, onSuccess, editingIndent, products
                         </div>
 
                         {/* 3. Unit */}
-                        <div className="col-span-2">
+                        <div className="col-span-1 md:col-span-2">
                           <label className="block text-xs font-medium text-slate-500 mb-1">Unit</label>
                           <select
                             value={getItemUnit(item, selectedProduct)}
@@ -570,7 +570,7 @@ const IndentModal = ({ isOpen, onClose, user, onSuccess, editingIndent, products
                         </div>
 
                         {/* 4. Rate */}
-                        <div className="col-span-2">
+                        <div className="col-span-1 md:col-span-2">
                           <label className="block text-xs font-medium text-slate-500 mb-1">Rate <span className="text-red-500">*</span></label>
                           <Input
                             type="number"
@@ -585,7 +585,7 @@ const IndentModal = ({ isOpen, onClose, user, onSuccess, editingIndent, products
                         </div>
 
                         {/* 5. Qty */}
-                        <div className="col-span-2">
+                        <div className="col-span-1 md:col-span-2">
                           <label className="block text-xs font-medium text-slate-500 mb-1">
                             Qty <span className="text-red-500">*</span>
                           </label>
@@ -601,7 +601,7 @@ const IndentModal = ({ isOpen, onClose, user, onSuccess, editingIndent, products
                         </div>
 
                         {/* 6. Indent Qty */}
-                        <div className="col-span-2">
+                        <div className="col-span-1 md:col-span-2">
                           <label className="block text-xs font-medium text-slate-500 mb-1 truncate" title="Indent Qty">
                             Indent Qty
                           </label>
@@ -611,7 +611,7 @@ const IndentModal = ({ isOpen, onClose, user, onSuccess, editingIndent, products
                         </div>
 
                         {/* 7. Remove Button */}
-                        <div className="col-span-1 flex items-end pt-6 pb-0.5 justify-center">
+                        <div className="col-span-2 md:col-span-1 flex items-end pt-6 pb-0.5 justify-center">
                           <button
                             type="button"
                             onClick={() => removeItem(i)}

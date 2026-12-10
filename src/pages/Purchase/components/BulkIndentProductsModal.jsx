@@ -1,6 +1,8 @@
 import { useState, useRef, useMemo } from 'react';
 import { Upload, FileSpreadsheet, ArrowLeft, Download, Info, FileText, Layers, Trash2, PlusCircle } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import FormatMenu from '@/components/FormatMenu';
+import { downloadWorksheet } from '@/lib/spreadsheetIO';
 import toast from 'react-hot-toast';
 import { Button } from '@/components/ui/button';
 import { DatePicker } from '@/components/ui/date-picker';
@@ -488,7 +490,7 @@ const BulkIndentProductsModal = ({ isOpen, onClose, user, products = [], godowns
     XLSX.writeFile(wb, 'Indent_Bulk_Import_Headers_Only.csv');
   };
 
-  const handleDownloadTemplate = () => {
+  const handleDownloadTemplate = (fileFormat = 'xlsx') => {
     const sampleVendor1 = vendors[0]?.name || 'Reliable Traders';
     const sampleVendor2 = vendors[1]?.name || vendors[0]?.name || 'Apex Distributors';
     const sampleGodown = activeGodowns[0]?.name || 'Main Godown';
@@ -529,9 +531,7 @@ const BulkIndentProductsModal = ({ isOpen, onClose, user, products = [], godowns
         'Rate': 315
       }
     ]);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Indent_Import_Template');
-    XLSX.writeFile(wb, 'Indent_Bulk_Upload_Template.xlsx');
+    downloadWorksheet(ws, 'Indent_Bulk_Upload_Template.xlsx', fileFormat, 'Indent_Import_Template');
   };
 
   const validRowsCount = useMemo(() => {
@@ -599,13 +599,14 @@ const BulkIndentProductsModal = ({ isOpen, onClose, user, products = [], godowns
 
                 <div className="flex items-center justify-between bg-slate-50 p-3 rounded-lg border border-slate-200 text-xs">
                   <span className="text-slate-600 font-medium">Need a sample document format?</span>
+                  <FormatMenu onSelect={handleDownloadTemplate}>
                   <button
                     type="button"
-                    onClick={handleDownloadTemplate}
                     className="text-primary hover:underline flex items-center gap-1.5 font-semibold transition-colors"
                   >
                     <Download size={14} /> Download Sample Template
                   </button>
+                  </FormatMenu>
                 </div>
               </ModalBody>
               <ModalFooter>
@@ -704,7 +705,7 @@ const BulkIndentProductsModal = ({ isOpen, onClose, user, products = [], godowns
 
                       {/* Products Table for this group */}
                       <div className="border border-slate-200 rounded-lg overflow-hidden bg-white">
-                        <table className="w-full text-xs text-left">
+                        <div className="overflow-x-auto"><table className="w-full text-xs text-left">
                           <thead className="bg-slate-100 border-b border-slate-200 font-semibold text-slate-700">
                             <tr>
                               <th className="px-3 py-1.5">#</th>
@@ -815,7 +816,7 @@ const BulkIndentProductsModal = ({ isOpen, onClose, user, products = [], godowns
                               );
                             })}
                           </tbody>
-                        </table>
+                        </table></div>
                       </div>
                     </div>
                   ))}

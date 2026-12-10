@@ -12,6 +12,7 @@ import TransportGodownStock from './components/TransportGodownStock';
 import VendorDashboard from './components/VendorDashboard';
 import SalesDashboard from './components/SalesDashboard';
 import { exportStockReport } from './exportStockReport';
+import FormatMenu from '@/components/FormatMenu';
 import { exportStockPdf } from './exportStockPdf';
 import DataTable from '@/components/DataTable';
 import { TabSwitcher } from '@/components/StandardButtons';
@@ -172,16 +173,16 @@ const LiveStockDashboard = () => {
     setCurrentPage(newPage);
   };
 
-  const handleExportExcel = async () => {
+  const handleExportExcel = async (format = 'xlsx') => {
     setExporting(true);
     const t0 = performance.now();
     try {
       const result = await getDashboardData(date, null, { all: true });
       const t1 = performance.now();
-      await exportStockReport(result.data, date);
+      await exportStockReport(result.data, date, format);
       const t2 = performance.now();
       console.info(`[Excel export] fetch: ${(t1 - t0).toFixed(0)}ms, build+download: ${(t2 - t1).toFixed(0)}ms, total: ${(t2 - t0).toFixed(0)}ms`);
-      toast.success('Excel exported successfully');
+      toast.success(`${format === 'csv' ? 'CSV' : 'Excel'} exported successfully`);
     } catch (err) {
       toast.error('Failed to export data');
     }
@@ -377,16 +378,17 @@ const LiveStockDashboard = () => {
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+                  <FormatMenu onSelect={handleExportExcel} disabled={exporting || exportingPdf}>
                   <button
                     type="button"
-                    onClick={handleExportExcel}
                     disabled={exporting || exportingPdf}
-                    title="Export all products to Excel"
+                    title="Export all products to Excel or CSV"
                     className="flex items-center gap-1.5 px-3 h-9 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
                   >
                     {exporting ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-                    Export Excel
+                    Export Excel / CSV
                   </button>
+                  </FormatMenu>
                   <button
                     type="button"
                     onClick={handleExportPdf}

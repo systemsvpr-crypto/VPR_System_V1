@@ -12,6 +12,7 @@ import { sanitizeQtyInput, roundQty } from '@/lib/qty';
 import { canEditOrDelete } from '../../lib/permissions';
 import TableScrollSync from '@/components/TableScrollSync';
 import { downloadImsTemplate } from './imsImportTemplate';
+import FormatMenu from '@/components/FormatMenu';
 import ImsImportModal from './components/ImsImportModal';
 import { getPageSizeOptions, resolvePageSize } from '@/lib/pagination';
 
@@ -349,16 +350,17 @@ const UltimateIMS = () => {
         </select>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => downloadImsTemplate(rows)}
-            className="h-9 px-2.5 text-xs text-slate-600 gap-1.5"
-            title="Download CSV template for bulk updating Lead Time & Safety Factor"
-          >
-            <Download size={14} />
-            <span className="hidden md:inline">Download Template</span>
-          </Button>
+          <FormatMenu onSelect={(fileFormat) => downloadImsTemplate(rows, fileFormat)}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-9 px-2.5 text-xs text-slate-600 gap-1.5"
+              title="Download CSV / Excel template for bulk updating Lead Time & Safety Factor"
+            >
+              <Download size={14} />
+              <span className="hidden md:inline">Download Template</span>
+            </Button>
+          </FormatMenu>
           {canModify && (
             <Button
               variant="outline"

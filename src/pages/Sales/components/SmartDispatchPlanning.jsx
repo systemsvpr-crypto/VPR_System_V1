@@ -8,12 +8,14 @@ import { format } from 'date-fns';
 import toast from 'react-hot-toast';
 import { getAllOrderItemsForDispatch } from '../../../services/salesService';
 import { getAllProductStock } from '../../../services/masterService';
-import { getInTransitAawakDeliveries, getPendingDeliveryItemsForPlanning } from '../../../services/purchaseService';
+import { getInTransitAawakDeliveries, getPendingDeliveryItemsForPlanning, getPackagingSize } from '../../../services/purchaseService';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { sanitizeQtyInput, roundQty, formatQty } from '@/lib/qty';
 import { useConfirm } from '@/hooks/useConfirm';
 import DispatchSlipModal from './DispatchSlipModal';
+import FormatMenu from '@/components/FormatMenu';
+import { downloadTable } from '@/lib/spreadsheetIO';
 
 const OVERRIDES_KEY = 'smart_dispatch_overrides';
 const PARTY_TYPES_KEY = 'smart_dispatch_party_types';
@@ -456,17 +458,9 @@ const computeAllLocationsPlan = ({ lines, locations, stockMap, inTransitMap = ne
 };
 
 /* ─── CSV export ─────────────────────────────────────────── */
-const csvCell = (c) => `"${String(c ?? '').replace(/"/g, '""')}"`;
-const downloadCsv = (rows, filename) => {
-  const csv = rows.map(r => r.map(csvCell).join(',')).join('\n');
-  const blob = new Blob([csv], { type: 'text/csv' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-};
+// fileFormat: 'csv' | 'xlsx' — the filename's extension is swapped to match.
+const downloadCsv = (rows, filename, fileFormat = 'csv', sheetName = 'Sheet1') =>
+  downloadTable({ rows: rows.map(r => r.map(c => c ?? '')), filename, format: fileFormat, sheetName });
 
 const planToCsvRows = (plan, locationName, includeGodown = false) => {
   const rows = [
@@ -732,6 +726,8 @@ const SmartDispatchPlanning = ({ godowns }) => {
           productId: item.product_id,
           productName: item.products?.name || '—',
           unit: (item.products?.unit || '').toUpperCase(),
+          unitPrice: Number(item.unit_price) || 0,
+          packSize: getPackagingSize(item.products) || 0,
           partyName: item.sales_orders?.customers?.name || '—',
           orderNumber: item.sales_orders?.order_number || '—',
           orderDate: item.sales_orders?.order_date,
@@ -904,6 +900,9 @@ const SmartDispatchPlanning = ({ godowns }) => {
             quantity: a.qty,
             unit: l.unit || 'BAG',
             orderNumber: l.orderNumber || '—',
+            orderDate: l.orderDate || '',
+            unitPrice: l.unitPrice || 0,
+            packSize: l.packSize || 0,
           });
         });
       });
@@ -925,16 +924,16 @@ const SmartDispatchPlanning = ({ godowns }) => {
     }
     setShowSlipModal(true);
   };
-  const exportLocation = () => {
+  const exportLocation = (fileFormat = 'csv') => {
     if (plan.totals.suggested <= 0) { toast.error('Nothing to dispatch at this location.'); return; }
     if (isAllMode) {
-      downloadCsv(planToCsvRows(plan, 'All Available Godowns', true), `dispatch_plan_all_available_${stamp()}.csv`);
+      downloadCsv(planToCsvRows(plan, 'All Available Godowns', true), `dispatch_plan_all_available_${stamp()}.csv`, fileFormat, 'Dispatch Plan');
       return;
     }
     const safe = activeLocationName.replace(/[^\w-]+/g, '_');
-    downloadCsv(planToCsvRows(plan, activeLocationName, false), `dispatch_plan_${safe}_${stamp()}.csv`);
+    downloadCsv(planToCsvRows(plan, activeLocationName, false), `dispatch_plan_${safe}_${stamp()}.csv`, fileFormat, 'Dispatch Plan');
   };
-  const exportAll = () => {
+  const exportAll = (fileFormat = 'csv') => {
     const rows = [];
     let grand = 0;
     locations.forEach(loc => {
@@ -945,7 +944,7 @@ const SmartDispatchPlanning = ({ godowns }) => {
     });
     if (rows.length === 0) { toast.error('Nothing to dispatch at any location.'); return; }
     rows.push(['All Locations — Grand Total Dispatch', '', '', '', '', roundQty(grand)]);
-    downloadCsv(rows, `dispatch_plan_all_locations_${stamp()}.csv`);
+    downloadCsv(rows, `dispatch_plan_all_locations_${stamp()}.csv`, fileFormat, 'All Locations');
   };
 
 
@@ -1265,13 +1264,17 @@ const SmartDispatchPlanning = ({ godowns }) => {
             className="h-9 gap-1.5 px-3 text-xs font-medium text-slate-600 border-slate-200">
             <RotateCcw size={14} /><span>Reset{totals.manualEdits > 0 ? ` (${totals.manualEdits})` : ''}</span>
           </Button>
-          <Button variant="outline" size="sm" onClick={exportAll}
-            className="h-9 gap-1.5 px-3 text-xs font-medium text-slate-600 border-slate-200">
-            <Download size={14} /><span>Export All</span>
-          </Button>
-          <Button size="sm" onClick={exportLocation} className="h-9 gap-1.5 px-3.5 text-xs font-medium shadow-2xs">
-            <Download size={14} /><span className="truncate">Export {activeLocationName}</span>
-          </Button>
+          <FormatMenu onSelect={exportAll}>
+            <Button variant="outline" size="sm"
+              className="h-9 gap-1.5 px-3 text-xs font-medium text-slate-600 border-slate-200">
+              <Download size={14} /><span>Export All</span>
+            </Button>
+          </FormatMenu>
+          <FormatMenu onSelect={exportLocation}>
+            <Button size="sm" className="h-9 gap-1.5 px-3.5 text-xs font-medium shadow-2xs">
+              <Download size={14} /><span className="truncate">Export {activeLocationName}</span>
+            </Button>
+          </FormatMenu>
           <Button
             variant="outline"
             size="sm"
@@ -1340,7 +1343,7 @@ const SmartDispatchPlanning = ({ godowns }) => {
                         </div>
                         <span className="md:hidden flex items-center gap-2"><StatusPill status={p.status} /><ViewPlanChevron open={isOpen} /></span>
                       </div>
-                      <div className="grid grid-cols-3 gap-3 md:contents">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 md:contents">
                         <Metric label="Pending" value={formatQty(p.pending)} />
                         <Metric label="Dispatch" value={formatQty(p.suggested)} className="text-blue-700" />
                         <Metric label="Balance" value={formatQty(p.balance)} className={p.balance > 0 ? 'text-amber-600' : 'text-slate-500'} />

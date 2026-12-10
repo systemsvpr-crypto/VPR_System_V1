@@ -286,7 +286,7 @@ const MaintenanceTaskCard = ({
           </div>
 
           {/* Machine Name & Area */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wide">
                 Machine Name
@@ -511,7 +511,7 @@ const MaintenanceTaskCard = ({
           </div>
 
           {/* Doer's Division & Department */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wide">
                 Doer's Division
@@ -573,7 +573,7 @@ const MaintenanceTaskCard = ({
           </div>
 
           {/* Doer Name & Sound Test */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wide">
                 Doer's Name <span className="text-red-500">*</span>
@@ -629,7 +629,7 @@ const MaintenanceTaskCard = ({
           </div>
 
           {/* Temperature & Priority */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wide">
                 Temperature
@@ -770,7 +770,7 @@ const MaintenanceTaskCard = ({
           </div>
 
           {/* Date, Time, Frequency, Duration */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="relative">
               <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wide">
                 Start Date <span className="text-red-500">*</span>

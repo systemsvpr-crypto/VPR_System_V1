@@ -98,6 +98,7 @@ const defaultTask = (isDelegation = false) => {
     duration: "",
     enableReminders: true,
     requireAttachment: false,
+    approver: "", // "" = doer's done is final; else name of the approving user
     skipSunday: false,
     date: new Date(),
     time: "18:00",
@@ -130,6 +131,7 @@ function TaskCard({
   frequencyOptions,
   holidays,
   canWrite = true,
+  showApproval = false,
 }) {
   // Departments: includes active godowns/departments and user assigned departments
   const availableDepartments = useMemo(() => {
@@ -637,6 +639,60 @@ function TaskCard({
           </div>
         </div>
 
+        {showApproval && (
+          <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 space-y-2">
+            <p className="text-xs font-bold text-gray-600">Completion</p>
+            <div className="flex flex-wrap gap-2">
+              {[
+                { v: false, label: "Doer marks done = Completed" },
+                { v: true, label: "Needs approval" },
+              ].map((o) => {
+                const needs = !!task.approver || task.approverOpen;
+                const active = o.v === needs;
+                return (
+                  <button
+                    key={o.label}
+                    type="button"
+                    disabled={!canWrite}
+                    onClick={() =>
+                      onUpdate(
+                        task.id,
+                        o.v
+                          ? { approverOpen: true }
+                          : { approverOpen: false, approver: "" },
+                      )
+                    }
+                    className={`px-3 py-1.5 rounded-lg border text-xs font-bold disabled:opacity-75 ${active ? "bg-blue-50 border-blue-200 text-blue-700" : "bg-white border-gray-200 text-gray-500"}`}
+                  >
+                    {o.label}
+                  </button>
+                );
+              })}
+            </div>
+            {(task.approver || task.approverOpen) && (
+              <select
+                disabled={!canWrite}
+                value={task.approver || ""}
+                onChange={(e) => onUpdate(task.id, { approver: e.target.value })}
+                className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm"
+              >
+                <option value="">Select approver…</option>
+                {(userList || [])
+                  .filter(
+                    (u) =>
+                      u.user_name &&
+                      u.status !== "inactive" &&
+                      u.user_name !== task.doer,
+                  )
+                  .map((u) => (
+                    <option key={u.user_name} value={u.user_name}>
+                      {u.user_name}
+                    </option>
+                  ))}
+              </select>
+            )}
+          </div>
+        )}
         {/* Toggles */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <button
@@ -1126,6 +1182,12 @@ export default function ChecklistTask() {
               message: `Task ${i + 1}: Please select Department and Assign From.`,
             };
           }
+          if (!isDelegation && t.approverOpen && !t.approver) {
+            return {
+              success: false,
+              message: `Task ${i + 1}: Please select who will approve this task.`,
+            };
+          }
           if (
             !t.doer ||
             !t.date ||
@@ -1237,6 +1299,10 @@ export default function ChecklistTask() {
       const t = tasks[i];
       if (!t.department || !t.givenBy) {
         alert(`Task ${i + 1}: Please select Department and Assign From.`);
+        return;
+      }
+      if (!isDelegation && t.approverOpen && !t.approver) {
+        alert(`Task ${i + 1}: Please select who will approve this task.`);
         return;
       }
       if (
@@ -1399,6 +1465,7 @@ export default function ChecklistTask() {
               duration: task.duration || null,
               enableReminders: task.enableReminders,
               requireAttachment: task.requireAttachment,
+              approver: isDelegation ? null : task.approver || null,
               dueDate,
               // originalStartDate = the admin-selected start date (same for all occurrences)
               originalStartDate:
@@ -1586,6 +1653,7 @@ export default function ChecklistTask() {
               frequencyOptions={frequencyOptions}
               holidays={holidays}
               canWrite={canWrite}
+              showApproval={!isDelegation}
             />
           ))}
         </div>

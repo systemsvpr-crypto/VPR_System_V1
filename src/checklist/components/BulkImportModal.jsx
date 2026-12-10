@@ -11,7 +11,8 @@ import {
   FileCheck,
   Save,
 } from "lucide-react";
-import Papa from "papaparse";
+import FormatMenu from "@/components/FormatMenu";
+import { downloadTable, parseSpreadsheetFile, SPREADSHEET_ACCEPT } from "@/lib/spreadsheetIO";
 import supabase from "../SupabaseClient";
 import { useDispatch } from "react-redux";
 import { assignTaskInTable } from "../redux/slice/assignTaskSlice";
@@ -183,7 +184,7 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
   if (!isOpen) return null;
 
   // Download template logic
-  const handleDownloadTemplate = () => {
+  const handleDownloadTemplate = (format) => {
     // Sample rows must pass validation themselves: use a real active user
     // together with a department that user actually works in.
     const sampleUser = dbUsers[0];
@@ -243,19 +244,12 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
       ];
     }
 
-    const csvContent = Papa.unparse({
-      fields: headers,
-      data: dataRows,
+    downloadTable({
+      rows: [headers, ...dataRows],
+      filename: `${selectedModule}_bulk_import_template`,
+      format,
+      sheetName: "Template",
     });
-
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.setAttribute("href", url);
-    link.setAttribute("download", `${selectedModule}_bulk_import_template.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
   };
 
   // CSV file parsing & validation
@@ -264,20 +258,17 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
     if (!file) return;
 
     setIsProcessing(true);
-    setProgressMsg("Parsing CSV...");
+    setProgressMsg("Parsing file...");
 
-    Papa.parse(file, {
-      header: true,
-      skipEmptyLines: true,
-      complete: async (results) => {
-        validateCSVData(results.data);
-      },
-      error: (err) => {
+    parseSpreadsheetFile(file)
+      .then((results) => validateCSVData(results.data))
+      .catch((err) => {
         setIsProcessing(false);
-        setErrors([`Failed to parse CSV: ${err.message}`]);
+        setErrors([`Failed to parse file: ${err.message}`]);
         setStep(3);
-      },
-    });
+      });
+    // Allow re-selecting the same file after fixing it.
+    e.target.value = "";
   };
 
   const getLocalDateString = (date) => {
@@ -1083,7 +1074,7 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
                 Bulk Task Import
               </h2>
               <p className="text-xs text-gray-400">
-                Import tasks via a CSV file
+                Import tasks via a CSV or Excel file
               </p>
             </div>
           </div>
@@ -1197,23 +1188,25 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
                           Download Template
                         </h4>
                         <p className="text-[11px] text-gray-400 mt-0.5">
-                          Start with a pre-formatted CSV template
+                          Start with a pre-formatted CSV or Excel template
                         </p>
                       </div>
                     </div>
-                    <button
-                      onClick={handleDownloadTemplate}
-                      className="w-full sm:w-auto px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg text-xs shadow-sm flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                    >
-                      <Download size={14} /> Download Template
-                    </button>
+                    <FormatMenu onSelect={handleDownloadTemplate}>
+                      <button
+                        type="button"
+                        className="w-full sm:w-auto px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg text-xs shadow-sm flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Download size={14} /> Download Template
+                      </button>
+                    </FormatMenu>
                   </div>
 
                   {/* Template Format Preview & Guidelines */}
                   <div className="bg-gray-50 border border-gray-100 rounded-xl p-4 space-y-3">
                     <h4 className="text-xs font-black text-gray-800 uppercase tracking-wider flex items-center gap-1.5">
                       <FileText size={14} className="text-blue-600" /> Necessary
-                      CSV Template Format
+                      Template Format (CSV / Excel)
                     </h4>
                     <p className="text-[11px] text-gray-500">
                       Before uploading, make sure your CSV columns match this
@@ -1328,7 +1321,7 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
                       type="file"
                       ref={fileInputRef}
                       onChange={handleFileChange}
-                      accept=".csv"
+                      accept={SPREADSHEET_ACCEPT}
                       className="hidden"
                     />
                     <div className="p-3 bg-white rounded-full shadow-sm border border-gray-100 group-hover:scale-110 transition-transform">
@@ -1336,7 +1329,7 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
                     </div>
                     <div className="text-center">
                       <p className="text-sm font-bold text-gray-700">
-                        Click to Upload CSV
+                        Click to Upload CSV / Excel
                       </p>
                       <p className="text-xs text-gray-400 mt-1">
                         Make sure headers match the downloaded template exactly

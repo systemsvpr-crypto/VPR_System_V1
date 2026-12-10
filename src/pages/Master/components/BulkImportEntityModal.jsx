@@ -1,6 +1,8 @@
 import { useState, useRef } from 'react';
 import { Upload, FileSpreadsheet, CheckCircle, XCircle, AlertCircle, ArrowLeft, Loader, Database, Download, FileText } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import FormatMenu from '@/components/FormatMenu';
+import { downloadWorksheet } from '@/lib/spreadsheetIO';
 import toast from 'react-hot-toast';
 import { Button } from '@/components/ui/button';
 import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, ModalTitle } from '@/components/ui/modal';
@@ -170,11 +172,9 @@ const BulkImportEntityModal = ({ isOpen, onClose, onSuccess, config, importFn })
 
   const handleDone = () => { reset(); onSuccess(); onClose(); };
 
-  const handleDownloadTemplate = () => {
+  const handleDownloadTemplate = (fileFormat = 'xlsx') => {
     const ws = XLSX.utils.json_to_sheet(templateRows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Template');
-    XLSX.writeFile(wb, templateFileName);
+    downloadWorksheet(ws, templateFileName, fileFormat, 'Template');
   };
 
   return (
@@ -226,10 +226,12 @@ const BulkImportEntityModal = ({ isOpen, onClose, onSuccess, config, importFn })
                 <div className="border border-slate-200 rounded-lg overflow-hidden">
                   <div className="bg-slate-50 px-3 py-2 border-b border-slate-200 flex items-center justify-between">
                     <span className="text-xs font-semibold text-slate-600 uppercase tracking-wider">Expected Format</span>
-                    <button onClick={handleDownloadTemplate}
+                    <FormatMenu onSelect={handleDownloadTemplate}>
+                    <button type="button"
                       className="text-xs text-primary hover:underline flex items-center gap-1 font-medium transition-colors">
                       <Download size={12} /> Download Template
                     </button>
+                    </FormatMenu>
                   </div>
                   <div className="overflow-x-auto">
                     <table className="w-full text-xs text-left whitespace-nowrap">

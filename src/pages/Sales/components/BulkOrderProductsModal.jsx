@@ -1,6 +1,8 @@
 import { useState, useRef, useMemo } from 'react';
 import { Upload, FileSpreadsheet, ArrowLeft, Download, Info, FileText, Layers, Trash2, ChevronDown, PlusCircle } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import FormatMenu from '@/components/FormatMenu';
+import { downloadWorksheet } from '@/lib/spreadsheetIO';
 import toast from 'react-hot-toast';
 import { Button } from '@/components/ui/button';
 import { DatePicker } from '@/components/ui/date-picker';
@@ -545,7 +547,7 @@ const BulkOrderProductsModal = ({ isOpen, onClose, user, products = [], godowns 
     }
   };
 
-  const handleDownloadTemplate = () => {
+  const handleDownloadTemplate = (fileFormat = 'xlsx') => {
     const sampleCustomer1 = customers[0]?.name || 'Acme Enterprises';
     const sampleCustomer2 = customers[1]?.name || customers[0]?.name || 'Global Logistics';
     const sampleProduct1 = products[0]?.name || 'Cement Grade A';
@@ -579,9 +581,7 @@ const BulkOrderProductsModal = ({ isOpen, onClose, user, products = [], godowns 
         'Unit Price': 345
       }
     ]);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Order_Import_Template');
-    XLSX.writeFile(wb, 'Order_Bulk_Upload_Template.xlsx');
+    downloadWorksheet(ws, 'Order_Bulk_Upload_Template.xlsx', fileFormat, 'Order_Import_Template');
   };
 
   const validRowsCount = useMemo(() => {
@@ -649,13 +649,14 @@ const BulkOrderProductsModal = ({ isOpen, onClose, user, products = [], godowns 
 
               <div className="flex items-center justify-between bg-slate-50 p-3 rounded-lg border border-slate-200 text-xs">
                 <span className="text-slate-600 font-medium">Need a sample document format?</span>
+                <FormatMenu onSelect={handleDownloadTemplate}>
                 <button
                   type="button"
-                  onClick={handleDownloadTemplate}
                   className="text-primary hover:underline flex items-center gap-1.5 font-semibold transition-colors"
                 >
                   <Download size={14} /> Download Sample Template
                 </button>
+                </FormatMenu>
               </div>
             </ModalBody>
             <ModalFooter>

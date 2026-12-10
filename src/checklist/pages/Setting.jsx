@@ -2461,7 +2461,7 @@ const Setting = () => {
                           </div>
                         </div>
                         <div className="p-4 space-y-3">
-                          <div className="grid grid-cols-2 gap-4">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                             <div className="space-y-1">
                               <p className="text-[10px] text-gray-400 uppercase font-semibold">
                                 Employee ID
@@ -2491,7 +2491,7 @@ const Setting = () => {
                             </p>
                           </div>
 
-                          <div className="grid grid-cols-2 gap-4">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                             <div className="space-y-1">
                               <p className="text-[10px] text-gray-400 uppercase font-semibold">
                                 Department

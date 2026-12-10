@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import ExcelJS from 'exceljs';
+import FormatMenu from '@/components/FormatMenu';
+import { downloadExcelJsWorkbook } from '@/lib/spreadsheetIO';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { getCustomerDashboardData, getProductCurrentStockAndTransit } from '../../../services/salesService';
@@ -398,7 +400,7 @@ const SalesDashboard = () => {
   }, [ranks]);
 
   // ─── Export to Excel ─────────────────────────────────────────────────────────
-  const handleExportExcel = async () => {
+  const handleExportExcel = async (format = 'xlsx') => {
     if (!currentCustomer) {
       toast.error('Please select a customer first');
       return;
@@ -443,15 +445,12 @@ const SalesDashboard = () => {
         ]);
       });
 
-      const buffer = await workbook.xlsx.writeBuffer();
-      const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${currentCustomer.name.replace(/[^a-z0-9]/gi, '_')}_Sales_Dashboard.xlsx`;
-      a.click();
-      URL.revokeObjectURL(url);
-      toast.success('Excel exported successfully');
+      await downloadExcelJsWorkbook(
+        workbook,
+        `${currentCustomer.name.replace(/[^a-z0-9]/gi, '_')}_Sales_Dashboard`,
+        format,
+      );
+      toast.success(`${format === 'csv' ? 'CSV' : 'Excel'} exported successfully`);
     } catch (err) {
       console.error('Excel export error:', err);
       toast.error('Failed to export Excel');
@@ -601,17 +600,18 @@ const SalesDashboard = () => {
             Refresh
           </Button>
 
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleExportExcel}
-            disabled={exportingExcel || !currentCustomer}
-            className="h-8 px-2.5 text-xs text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border-emerald-200 cursor-pointer"
-            title="Export Excel"
-          >
-            <Download size={13} className="mr-1" />
-            Excel
-          </Button>
+          <FormatMenu onSelect={handleExportExcel} disabled={exportingExcel || !currentCustomer}>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={exportingExcel || !currentCustomer}
+              className="h-8 px-2.5 text-xs text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border-emerald-200 cursor-pointer"
+              title="Export Excel / CSV"
+            >
+              <Download size={13} className="mr-1" />
+              Excel / CSV
+            </Button>
+          </FormatMenu>
 
           <Button
             variant="outline"

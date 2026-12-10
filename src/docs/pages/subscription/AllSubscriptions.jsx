@@ -1,4 +1,5 @@
 import { useState, useMemo } from "react";
+import FormatMenu from "@/components/FormatMenu";
 import { Link } from "react-router-dom";
 import { CreditCard, Plus, CheckCircle2, Clock, Wallet, Trash2, RefreshCw, XCircle, IndianRupee, Download } from "lucide-react";
 import toast from "react-hot-toast";
@@ -147,7 +148,7 @@ export default function AllSubscriptions() {
 
   const { rows, paginationProps } = usePaged(filteredSubscriptions);
 
-  const handleExport = () =>
+  const handleExport = (format) =>
     exportCsv(
       [
         ["Serial No", "Division", "Subscriber", "Subscription", "Service", "Cost", "Billing Cycle", "Purpose", "Requested Date", "Renewal Date", "Status"],
@@ -165,7 +166,8 @@ export default function AllSubscriptions() {
           s.status,
         ]),
       ],
-      "subscriptions"
+      "subscriptions",
+      format
     );
 
   return (
@@ -210,14 +212,15 @@ export default function AllSubscriptions() {
         />
         <FilterSelect value={selectedDivision} onChange={setSelectedDivision} options={divisions} allLabel="All Divisions" />
         {filteredSubscriptions.length > 0 && (
-          <Button
-            variant="outline"
-            onClick={handleExport}
-            className="gap-2 px-4 font-medium text-xs h-9 text-slate-600 border-slate-200 hover:bg-slate-50"
-          >
-            <Download size={15} />
-            Export
-          </Button>
+          <FormatMenu onSelect={handleExport}>
+            <Button
+              variant="outline"
+              className="gap-2 px-4 font-medium text-xs h-9 text-slate-600 border-slate-200 hover:bg-slate-50"
+            >
+              <Download size={15} />
+              Export
+            </Button>
+          </FormatMenu>
         )}
       </Toolbar>
 

@@ -222,3 +222,53 @@
   -ms-overflow-style: none; /* old Edge / IE */
   scrollbar-width: none;    /* Firefox */
 }
+
+/* ───────────── Responsive / mobile-tablet foundations ───────────── */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  min-height: 100dvh;
+  overflow-x: hidden;
+  overscroll-behavior-y: none;
+}
+
+img, video, canvas, svg {
+  max-width: 100%;
+}
+
+/* iOS Safari zooms the page when a focused field is < 16px. Keep fields at
+   16px on touch devices (phones + tablets) so the layout never jumps. */
+@media (pointer: coarse) and (max-width: 1024px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* Notch / home-indicator safe areas on iPhones & iPads */
+@supports (padding: max(0px)) {
+  body {
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+}
+
+/* Smooth touch scrolling for horizontally-scrollable tables / wide content */
+.overflow-x-auto, .overflow-auto, .overflow-y-auto {
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Toasts must never be wider than the screen */
+[role="status"], [role="alert"] {
+  max-width: calc(100vw - 1.5rem);
+}
+
+/* Phones: slimmer scrollbars, no hover-only affordances getting stuck */
+@media (max-width: 640px) {
+  .custom-scrollbar::-webkit-scrollbar { width: 4px; height: 4px; }
+}

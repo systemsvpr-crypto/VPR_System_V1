@@ -564,7 +564,7 @@ function DelegationPage({
                             instructionType={task.instruction_attachment_type}
                           />
                         </div>
-                        <div className="grid grid-cols-2 gap-4 border-t border-gray-50 pt-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-gray-50 pt-4">
                           <div className="space-y-1">
                             <span className="text-[9px] font-black text-gray-400 uppercase tracking-widest">
                               Dept

@@ -13,6 +13,8 @@ import { canEditOrDelete } from '../../../lib/permissions';
 import TableScrollSync from '@/components/TableScrollSync';
 import { useConfirm } from '@/hooks/useConfirm';
 import { getPageSizeOptions, resolvePageSize } from '@/lib/pagination';
+import FormatMenu from '@/components/FormatMenu';
+import { downloadExcelJsWorkbook } from '@/lib/spreadsheetIO';
 
 const LIFT_STATUS_STYLE = {
   'In Transit': { bg: 'bg-amber-50', text: 'text-amber-700', border: 'border-amber-200', icon: Timer, label: 'In Transit' },
@@ -236,7 +238,7 @@ const PurchaseCompleteTable = ({ user, godowns = [], products = [], vendors = []
     }
   };
 
-  const handleExport = async () => {
+  const handleExport = async (fileFormat = 'xlsx') => {
     const source = selectedItems.size > 0
       ? filteredItems.filter(i => selectedItems.has(i.item_id))
       : filteredItems;
@@ -280,14 +282,7 @@ const PurchaseCompleteTable = ({ user, godowns = [], products = [], vendors = []
       header.eachCell(c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9E6F5' } }; });
       ws.views = [{ state: 'frozen', ySplit: 1 }];
 
-      const buffer = await wb.xlsx.writeBuffer();
-      const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `purchase_dashboard_${format(new Date(), 'yyyy-MM-dd')}.xlsx`;
-      a.click();
-      URL.revokeObjectURL(url);
+      await downloadExcelJsWorkbook(wb, `purchase_dashboard_${format(new Date(), 'yyyy-MM-dd')}`, fileFormat);
       toast.success(`Exported ${source.length} item${source.length !== 1 ? 's' : ''}`);
     } catch (err) {
       console.error(err);
@@ -638,16 +633,17 @@ const PurchaseCompleteTable = ({ user, godowns = [], products = [], vendors = []
             </Button>
           )}
 
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleExport}
-            className="h-9 px-3 text-xs font-medium text-slate-600 border-slate-200 hover:bg-slate-50 gap-1.5 shrink-0"
-            title={selectedItems.size > 0 ? 'Export selected items' : 'Export all filtered items'}
-          >
-            <Download size={14} />
-            Export{selectedItems.size > 0 ? ` (${selectedItems.size})` : ''}
-          </Button>
+          <FormatMenu onSelect={handleExport}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-9 px-3 text-xs font-medium text-slate-600 border-slate-200 hover:bg-slate-50 gap-1.5 shrink-0"
+              title={selectedItems.size > 0 ? 'Export selected items' : 'Export all filtered items'}
+            >
+              <Download size={14} />
+              Export{selectedItems.size > 0 ? ` (${selectedItems.size})` : ''}
+            </Button>
+          </FormatMenu>
 
           <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200">
             <button

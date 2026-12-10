@@ -1,6 +1,8 @@
 import { useState, useRef, useMemo } from 'react';
 import { Upload, FileSpreadsheet, ArrowLeft, Download, Info, FileText, Trash2, PlusCircle, Plus } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import FormatMenu from '@/components/FormatMenu';
+import { downloadWorksheet } from '@/lib/spreadsheetIO';
 import toast from 'react-hot-toast';
 import { Button } from '@/components/ui/button';
 import { Dropdown } from '@/components/ui/dropdown';
@@ -290,7 +292,7 @@ const BulkStockInModal = ({ isOpen, onClose, user, products = [], godowns = [], 
     }
   };
 
-  const handleDownloadTemplate = () => {
+  const handleDownloadTemplate = (fileFormat = 'xlsx') => {
     const sampleGodown = activeGodowns[0]?.name || 'Main Godown';
     const sampleProduct = products[0]?.name || 'Sample Product';
     
@@ -308,9 +310,7 @@ const BulkStockInModal = ({ isOpen, onClose, user, products = [], godowns = [], 
         'Quantity': 100,
       }
     ]);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Stock_In_Template');
-    XLSX.writeFile(wb, 'Bulk_Stock_In_Template.xlsx');
+    downloadWorksheet(ws, 'Bulk_Stock_In_Template.xlsx', fileFormat, 'Stock_In_Template');
   };
 
   const validRowsCount = useMemo(() => {
@@ -375,13 +375,14 @@ const BulkStockInModal = ({ isOpen, onClose, user, products = [], godowns = [], 
 
               <div className="flex items-center justify-between bg-slate-50 p-3 rounded-lg border border-slate-200 text-xs">
                 <span className="text-slate-600 font-medium">Need a sample document format?</span>
+                <FormatMenu onSelect={handleDownloadTemplate}>
                 <button
                   type="button"
-                  onClick={handleDownloadTemplate}
                   className="text-primary hover:underline flex items-center gap-1.5 font-semibold transition-colors"
                 >
                   <Download size={14} /> Download Sample Template
                 </button>
+                </FormatMenu>
               </div>
             </ModalBody>
             <ModalFooter>
@@ -414,7 +415,7 @@ const BulkStockInModal = ({ isOpen, onClose, user, products = [], godowns = [], 
               </div>
 
               <div className="border border-slate-200 rounded-lg overflow-hidden bg-white">
-                <table className="w-full text-xs text-left">
+                <div className="overflow-x-auto"><table className="w-full text-xs text-left">
                   <thead className="bg-slate-100 border-b border-slate-200 font-semibold text-slate-700">
                     <tr>
                       <th className="px-3 py-1.5 whitespace-nowrap">#</th>
@@ -513,7 +514,7 @@ const BulkStockInModal = ({ isOpen, onClose, user, products = [], godowns = [], 
                       );
                     })}
                   </tbody>
-                </table>
+                </table></div>
               </div>
 
               <Button type="button" variant="outline" size="sm" onClick={handleAddRow} className="gap-1.5 text-xs font-medium">

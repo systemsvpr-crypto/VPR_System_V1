@@ -23,6 +23,8 @@ import ProductionPlanning from './components/ProductionPlanning';
 import DispatchCompletedTable from './components/DispatchCompletedTable';
 import InformAfterDispatchTable from './components/InformAfterDispatchTable';
 import SkipDeliveredTable from './components/SkipDeliveredTable';
+import FormatMenu from '@/components/FormatMenu';
+import { downloadTable } from '@/lib/spreadsheetIO';
 
 const TABS = [
   { id: 'orders', label: 'Orders', icon: ShoppingCart },
@@ -180,7 +182,7 @@ const Sales = () => {
 
   useEffect(() => { loadData(); }, [loadData]);
 
-  const exportOrdersCSV = async () => {
+  const exportOrdersCSV = async (fileFormat = 'csv') => {
     const toastId = toast.loading('Exporting orders...');
     try {
       const res = await getOrdersPage({
@@ -210,14 +212,12 @@ const Sales = () => {
           new Date(o.created_at).toLocaleDateString('en-IN'),
         ]);
       });
-      const csv = rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
-      const blob = new Blob([csv], { type: 'text/csv' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `orders_export_${new Date().toISOString().slice(0, 10)}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
+      downloadTable({
+        rows,
+        filename: `orders_export_${new Date().toISOString().slice(0, 10)}`,
+        format: fileFormat,
+        sheetName: 'Orders',
+      });
       toast.success('Orders exported', { id: toastId });
     } catch {
       toast.error('Failed to export orders', { id: toastId });
@@ -376,9 +376,11 @@ const Sales = () => {
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0 ml-auto">
               {!loading && totalOrders > 0 && (
-                <Button variant="outline" size="sm" onClick={exportOrdersCSV} className="h-9 gap-1.5 px-3 text-xs font-medium text-slate-600 border-slate-200 hover:bg-slate-50 shrink-0">
-                  <Download size={14} /><span>Export</span>
-                </Button>
+                <FormatMenu onSelect={exportOrdersCSV}>
+                  <Button variant="outline" size="sm" className="h-9 gap-1.5 px-3 text-xs font-medium text-slate-600 border-slate-200 hover:bg-slate-50 shrink-0">
+                    <Download size={14} /><span>Export</span>
+                  </Button>
+                </FormatMenu>
               )}
               {!loading && (
                 <>

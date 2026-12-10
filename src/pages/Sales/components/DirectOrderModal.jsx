@@ -304,7 +304,7 @@ const DirectOrderModal = ({ isOpen, onClose, user, onSuccess, products, godowns,
           </ModalHeader>
           <form onSubmit={handleSubmit} noValidate className="flex flex-col flex-1 min-h-0 overflow-hidden">
             <ModalBody>
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">Order Date <span className="text-red-500">*</span></label>
                   <DatePicker
@@ -363,8 +363,8 @@ const DirectOrderModal = ({ isOpen, onClose, user, onSuccess, products, godowns,
                     const computedQty = getComputedQty(item, selectedProduct);
                     const rowErr = errors.rowErrors?.[i] || {};
                     return (
-                    <div key={i} className="grid grid-cols-[repeat(14,minmax(0,1fr))] gap-2 items-start">
-                      <div className="col-span-5">
+                    <div key={i} className="grid grid-cols-2 md:grid-cols-[repeat(14,minmax(0,1fr))] gap-2 items-start">
+                      <div className="col-span-2 md:col-span-5">
                         <label className="block text-xs font-medium text-slate-500 mb-1">Product <span className="text-red-500">*</span></label>
                         <Dropdown value={item.product_id} onValueChange={(v) => handleProductChange(i, v)}
                           options={productOptions} placeholder="Select product..." searchPlaceholder="Search products..."
@@ -374,7 +374,7 @@ const DirectOrderModal = ({ isOpen, onClose, user, onSuccess, products, godowns,
                           addNewLabel="+ Add New Product" />
                         <FieldError message={rowErr.product_id} />
                       </div>
-                      <div className="col-span-2">
+                      <div className="col-span-1 md:col-span-2">
                         <label className="block text-xs font-medium text-slate-500 mb-1">Unit</label>
                         <select
                           value={getItemUnit(item, selectedProduct)}
@@ -385,7 +385,7 @@ const DirectOrderModal = ({ isOpen, onClose, user, onSuccess, products, godowns,
                           <option value="kg">KG</option>
                         </select>
                       </div>
-                      <div className="col-span-2">
+                      <div className="col-span-1 md:col-span-2">
                         <label className="block text-xs font-medium text-slate-500 mb-1">Unit Price (/KG)</label>
                         <Input type="number" step="0.01" min="0" placeholder="0.00"
                           value={item.unit_price} onChange={(e) => updateItem(i, 'unit_price', e.target.value)} />
@@ -406,20 +406,20 @@ const DirectOrderModal = ({ isOpen, onClose, user, onSuccess, products, godowns,
                           return null;
                         })()}
                       </div>
-                      <div className="col-span-2">
+                      <div className="col-span-1 md:col-span-2">
                         <label className="block text-xs font-medium text-slate-500 mb-1">Qty <span className="text-red-500">*</span></label>
                         <Input type="text" inputMode="decimal" placeholder="Qty"
                           value={getItemRawQty(item)} onChange={(e) => handleQtyChange(i, e.target.value)}
                           className={errorInputClass(rowErr.qty)} />
                         <FieldError message={rowErr.qty} />
                       </div>
-                      <div className="col-span-2">
+                      <div className="col-span-1 md:col-span-2">
                         <label className="block text-xs font-medium text-slate-500 mb-1">Order Qty</label>
                         <div className="h-9 flex items-center justify-center text-sm font-semibold text-emerald-600 bg-emerald-50/50 border border-emerald-100 rounded-md">
                           {computedQty || <span className="text-slate-300">—</span>}
                         </div>
                       </div>
-                      <div className="col-span-1 flex items-end pt-6 pb-0.5">
+                      <div className="col-span-2 md:col-span-1 flex items-end pt-6 pb-0.5">
                         <button type="button" onClick={() => removeItem(i)}
                           className="p-1.5 rounded transition-all text-red-400 hover:text-red-600 hover:bg-red-50">
                           <X size={18} />

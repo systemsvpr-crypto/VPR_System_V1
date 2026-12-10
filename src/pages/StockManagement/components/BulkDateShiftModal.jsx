@@ -234,7 +234,7 @@ const BulkDateShiftModal = ({ isOpen, onClose, selectedTransactions, user, onSuc
 
           {displayItems.length > 0 && (
             <div className="border border-slate-200 rounded-xl overflow-hidden">
-              <div className="max-h-72 overflow-y-auto">
+              <div className="max-h-72 overflow-y-auto overflow-x-auto">
                 <table className="w-full text-xs text-left">
                   <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold sticky top-0">
                     <tr>

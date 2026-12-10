@@ -1,6 +1,8 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
 import { Upload, FileSpreadsheet, CheckCircle, XCircle, AlertCircle, ArrowLeft, Loader, Database, Download, FileText, Pencil, Check, X } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import FormatMenu from '@/components/FormatMenu';
+import { downloadWorksheet } from '@/lib/spreadsheetIO';
 import toast from 'react-hot-toast';
 import { bulkImportProducts, getAllProducts } from '../../../services/masterService';
 import { Button } from '@/components/ui/button';
@@ -365,7 +367,7 @@ const BulkImportModal = ({ isOpen, onClose, godowns, products, user, onSuccess }
     onClose();
   };
 
-  const handleDownloadTemplate = () => {
+  const handleDownloadTemplate = (fileFormat = 'xlsx') => {
     const ws = XLSX.utils.json_to_sheet([
       {
         'Brand Name': 'Ambuja',
@@ -390,9 +392,7 @@ const BulkImportModal = ({ isOpen, onClose, godowns, products, user, onSuccess }
         'Safety Factor': 1.2,
       }
     ]);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Template');
-    XLSX.writeFile(wb, 'Products_Import_Template.xlsx');
+    downloadWorksheet(ws, 'Products_Import_Template.xlsx', fileFormat, 'Template');
   };
 
   const productOptions = useMemo(() => {
@@ -483,9 +483,11 @@ const BulkImportModal = ({ isOpen, onClose, godowns, products, user, onSuccess }
                   <div className="border border-slate-200 rounded-lg overflow-hidden">
                     <div className="bg-slate-50 px-3 py-2 border-b border-slate-200 flex items-center justify-between">
                       <span className="text-xs font-semibold text-slate-600 uppercase tracking-wider">Expected Format</span>
-                      <button onClick={handleDownloadTemplate} className="text-xs text-primary hover:underline flex items-center gap-1 font-medium transition-colors">
+                      <FormatMenu onSelect={handleDownloadTemplate}>
+                      <button type="button" className="text-xs text-primary hover:underline flex items-center gap-1 font-medium transition-colors">
                         <Download size={12} /> Download Template
                       </button>
+                      </FormatMenu>
                     </div>
                     <div className="overflow-x-auto">
                       <table className="w-full text-xs text-left whitespace-nowrap">

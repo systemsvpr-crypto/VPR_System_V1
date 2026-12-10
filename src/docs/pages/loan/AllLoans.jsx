@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import FormatMenu from "@/components/FormatMenu";
 import { Link } from "react-router-dom";
 import {
   Coins,
@@ -116,7 +117,7 @@ export default function AllLoans() {
 
   const { rows, paginationProps } = usePaged(filteredLoans);
 
-  const handleExport = () =>
+  const handleExport = (format) =>
     exportCsv(
       [
         ["Serial No", "Loan Name", "Bank", "Amount", "EMI", "Outstanding", "Start Date", "End Date", "Collateral", "File", "Remarks", "Status"],
@@ -135,7 +136,8 @@ export default function AllLoans() {
           l.status,
         ]),
       ],
-      "loans"
+      "loans",
+      format
     );
 
   return (
@@ -187,14 +189,15 @@ export default function AllLoans() {
           options={banks}
         />
         {filteredLoans.length > 0 && (
-          <Button
-            variant="outline"
-            onClick={handleExport}
-            className="gap-2 px-4 font-medium text-xs h-9 text-slate-600 border-slate-200 hover:bg-slate-50"
-          >
-            <Download size={15} />
-            Export
-          </Button>
+          <FormatMenu onSelect={handleExport}>
+            <Button
+              variant="outline"
+              className="gap-2 px-4 font-medium text-xs h-9 text-slate-600 border-slate-200 hover:bg-slate-50"
+            >
+              <Download size={15} />
+              Export
+            </Button>
+          </FormatMenu>
         )}
       </Toolbar>
 

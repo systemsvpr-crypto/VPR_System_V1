@@ -399,8 +399,8 @@ const FactoryInModal = ({ isOpen, onClose, products, godowns, productStockMap = 
         </ModalHeader>
         <form onSubmit={handleSubmit} noValidate className="flex flex-col flex-1 min-h-0 overflow-hidden">
           <ModalBody>
-            <div className={isEditing ? "grid grid-cols-5 gap-6" : ""}>
-              <div className={isEditing ? "col-span-2 space-y-4" : "space-y-4"}>
+            <div className={isEditing ? "grid grid-cols-1 lg:grid-cols-5 gap-4 lg:gap-6" : ""}>
+              <div className={isEditing ? "lg:col-span-2 space-y-4" : "space-y-4"}>
                 {useGroupingPicker ? (
                   <>
                     <div>
@@ -424,7 +424,7 @@ const FactoryInModal = ({ isOpen, onClose, products, godowns, productStockMap = 
                     </div>
                     {selectedGrouping && (
                       <div className="border border-slate-200 rounded-lg overflow-hidden">
-                        <div className="max-h-64 overflow-y-auto">
+                        <div className="max-h-64 overflow-y-auto overflow-x-auto">
                           <table className="w-full text-sm text-left">
                             <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold text-xs sticky top-0">
                               <tr>
@@ -523,7 +523,7 @@ const FactoryInModal = ({ isOpen, onClose, products, godowns, productStockMap = 
                         {isEditing ? 'Stock at time of entry' : 'Current stock'}: <span className="font-semibold">{formatQty(stockBalance)}</span>
                       </div>
                     )}
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-sm font-medium text-slate-700 mb-1">Quantity</label>
                         <div className="flex gap-2">
@@ -547,7 +547,7 @@ const FactoryInModal = ({ isOpen, onClose, products, godowns, productStockMap = 
                 )}
               </div>
               {isEditing && (
-                <div className="col-span-3">
+                <div className="lg:col-span-3">
                   <ImpactPreview loading={impactStatus === 'loading'} error={impactStatus === 'error'} data={impactData} productName={productName} />
                 </div>
               )}

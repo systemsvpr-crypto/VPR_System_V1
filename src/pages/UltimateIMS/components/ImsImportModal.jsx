@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import Papa from 'papaparse';
+import { parseSpreadsheetFile, isSpreadsheetFile, SPREADSHEET_ACCEPT } from '@/lib/spreadsheetIO';
 import { Upload, FileText, CheckCircle2, AlertTriangle, AlertCircle, RotateCw, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { updateProductPlanning } from '../../../services/masterService';
@@ -37,37 +37,33 @@ export const ImsImportModal = ({
     const selectedFile = e.target.files?.[0];
     if (!selectedFile) return;
 
-    if (!selectedFile.name.toLowerCase().endsWith('.csv')) {
-      toast.error('Please upload a valid CSV file.');
+    if (!isSpreadsheetFile(selectedFile)) {
+      toast.error('Please upload a valid CSV or Excel (.xlsx, .xls) file.');
       return;
     }
 
     setFile(selectedFile);
     setParsing(true);
 
-    Papa.parse(selectedFile, {
-      header: true,
-      skipEmptyLines: true,
-      transformHeader: (header) => header.trim(),
-      complete: (results) => {
+    parseSpreadsheetFile(selectedFile, { transformHeader: (header) => header.trim() })
+      .then((results) => {
         setParsing(false);
         if (results.errors && results.errors.length > 0) {
-          console.warn('CSV Parse warnings:', results.errors);
+          console.warn('File parse warnings:', results.errors);
         }
         if (!results.data || results.data.length === 0) {
-          toast.error('The selected CSV file is empty.');
+          toast.error('The selected file is empty.');
           setFile(null);
           return;
         }
         setParsedRows(results.data);
-      },
-      error: (err) => {
+      })
+      .catch((err) => {
         setParsing(false);
-        console.error('CSV Parse Error:', err);
-        toast.error('Failed to parse CSV file: ' + err.message);
+        console.error('File Parse Error:', err);
+        toast.error('Failed to parse file: ' + err.message);
         setFile(null);
-      },
-    });
+      });
   };
 
   // Helper to extract values by flexible column name keys
@@ -207,7 +203,7 @@ export const ImsImportModal = ({
               Bulk Import Ultimate IMS Planning Parameters
             </ModalTitle>
             <ModalDescription className="text-xs text-slate-500">
-              Import Lead Time & Safety Factor from CSV to automatically configure reorder planning.
+              Import Lead Time & Safety Factor from CSV / Excel to automatically configure reorder planning.
             </ModalDescription>
           </div>
         </ModalHeader>
@@ -219,7 +215,7 @@ export const ImsImportModal = ({
               <input
                 type="file"
                 id="ims-csv-file-input"
-                accept=".csv"
+                accept={SPREADSHEET_ACCEPT}
                 onChange={handleFileChange}
                 className="hidden"
               />
@@ -232,7 +228,7 @@ export const ImsImportModal = ({
                 </div>
                 <div>
                   <span className="text-sm font-semibold text-primary hover:underline">
-                    Click to select CSV file
+                    Click to select CSV / Excel file
                   </span>
                   <p className="text-xs text-slate-500 mt-1">
                     Columns: Product Name, Lead Time (Days), Safety Factor (Days), Reorder Qty, Reorder Unit
@@ -268,14 +264,14 @@ export const ImsImportModal = ({
           {parsing && (
             <div className="flex items-center justify-center py-6 text-slate-500 text-xs gap-2">
               <RotateCw size={15} className="animate-spin text-primary" />
-              Parsing CSV file...
+              Parsing file...
             </div>
           )}
 
           {/* Results Summary */}
           {file && !parsing && parsedRows.length > 0 && (
             <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="p-3 bg-emerald-50/60 border border-emerald-200 rounded-xl flex items-center gap-2.5">
                   <CheckCircle2 size={18} className="text-emerald-600 shrink-0" />
                   <div>
@@ -303,7 +299,7 @@ export const ImsImportModal = ({
                   <h4 className="text-xs font-semibold text-slate-700 mb-2">
                     Matched Products Preview ({matchResults.matched.length})
                   </h4>
-                  <div className="border border-slate-200 rounded-lg overflow-hidden max-h-48 overflow-y-auto">
+                  <div className="border border-slate-200 rounded-lg overflow-hidden max-h-48 overflow-y-auto overflow-x-auto">
                     <table className="w-full text-left text-xs border-collapse">
                       <thead className="bg-slate-50 border-b border-slate-200 sticky top-0 text-slate-600 font-semibold">
                         <tr>

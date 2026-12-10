@@ -30,6 +30,7 @@ import PricingModal from './components/PricingModal';
 import RateHistoryModal from './components/RateHistoryModal';
 import PricingImportModal from './components/PricingImportModal';
 import { downloadPricingTemplate } from './pricingImportTemplate';
+import FormatMenu from '@/components/FormatMenu';
 import { TabSwitcher } from '../../components/StandardButtons';
 import { canEditOrDelete } from '@/lib/permissions';
 import { resolvePageSize } from '@/lib/pagination';
@@ -148,10 +149,10 @@ const Pricing = () => {
   const totalPages = Math.max(1, Math.ceil(totalItems / effectiveItemsPerPage));
   const paginatedGroups = groups;
 
-  const handleDownloadTemplate = async () => {
+  const handleDownloadTemplate = async (fileFormat = 'csv') => {
     try {
       const all = await getAllPricingGroups();
-      downloadPricingTemplate(ranks, all);
+      downloadPricingTemplate(ranks, all, fileFormat);
     } catch {
       toast.error('Failed to prepare template');
     }
@@ -546,17 +547,18 @@ const Pricing = () => {
           </div>
         ) : (
           <div className="flex items-center gap-2 shrink-0 border-t lg:border-t-0 pt-2 lg:pt-0">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={handleDownloadTemplate}
-              className="h-8 px-2.5 text-xs text-slate-600 gap-1.5 cursor-pointer"
-              title="Download CSV template for Pricing groups and Rank rates"
-            >
-              <Download size={13} />
-              <span className="hidden sm:inline">Download Template</span>
-            </Button>
+            <FormatMenu onSelect={handleDownloadTemplate}>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 px-2.5 text-xs text-slate-600 gap-1.5 cursor-pointer"
+                title="Download CSV / Excel template for Pricing groups and Rank rates"
+              >
+                <Download size={13} />
+                <span className="hidden sm:inline">Download Template</span>
+              </Button>
+            </FormatMenu>
             {userCanEdit && (
               <Button
                 type="button"

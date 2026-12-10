@@ -1,6 +1,7 @@
 import { supabase, fetchAllRows, fetchRangeRowsWithCount } from '../supabase';
 import { startOfDay, endOfDay } from 'date-fns';
 import ExcelJS from 'exceljs';
+import { downloadExcelJsWorkbook } from '@/lib/spreadsheetIO';
 
 /**
  * Service to manage and query System-Wide Transaction History & Audit Trail.
@@ -234,9 +235,9 @@ export const fetchAuditStats = async () => {
 };
 
 /**
- * Export filtered audit logs to Excel
+ * Export filtered audit logs to Excel (default) or CSV
  */
-export const exportAuditLogsToExcel = async (logs = []) => {
+export const exportAuditLogsToExcel = async (logs = [], format = 'xlsx') => {
   if (!logs || logs.length === 0) return;
 
   const workbook = new ExcelJS.Workbook();
@@ -302,14 +303,5 @@ export const exportAuditLogsToExcel = async (logs = []) => {
     to: { row: 1, column: 11 },
   };
 
-  const buffer = await workbook.xlsx.writeBuffer();
-  const blob = new Blob([buffer], {
-    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  });
-  const url = window.URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = `VPR_Transaction_History_${new Date().toISOString().slice(0, 10)}.xlsx`;
-  anchor.click();
-  window.URL.revokeObjectURL(url);
+  await downloadExcelJsWorkbook(workbook, `VPR_Transaction_History_${new Date().toISOString().slice(0, 10)}`, format);
 };

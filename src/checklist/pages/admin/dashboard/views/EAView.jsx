@@ -404,7 +404,7 @@ export default function EAView() {
                         </div>
 
                         {/* Task Breakdown */}
-                        <div className="grid grid-cols-2 gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div className="bg-emerald-50 rounded-lg p-3 border border-emerald-100">
                                 <div className="flex items-center gap-2 mb-1">
                                     <CheckCircle size={14} className="text-emerald-600" />

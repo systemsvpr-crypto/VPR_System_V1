@@ -20,6 +20,8 @@ import AawakDetailsTable from './components/AawakDetailsTable';
 import PurchaseCompleteTable from './components/PurchaseCompleteTable';
 import { canEditOrDelete } from '../../lib/permissions';
 import { useConfirm } from '@/hooks/useConfirm';
+import FormatMenu from '@/components/FormatMenu';
+import { downloadTable } from '@/lib/spreadsheetIO';
 
 // "Vendor Approval" (VendorSelectionTable) is planning — picking vendor,
 // rate, qty, expected delivery date. "Approval" (VendorApprovalTable) is the
@@ -185,7 +187,7 @@ const Purchase = () => {
     setEditingIndent(null);
   };
 
-  const exportIndentsCSV = async () => {
+  const exportIndentsCSV = async (fileFormat = 'csv') => {
     const toastId = toast.loading('Exporting indents...');
     try {
       const ind = await getAllIndents();
@@ -218,14 +220,12 @@ const Purchase = () => {
           new Date(o.created_at).toLocaleDateString('en-IN'),
         ]);
       });
-      const csv = rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
-      const blob = new Blob([csv], { type: 'text/csv' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `indents_export_${new Date().toISOString().slice(0, 10)}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
+      downloadTable({
+        rows,
+        filename: `indents_export_${new Date().toISOString().slice(0, 10)}`,
+        format: fileFormat,
+        sheetName: 'Indents',
+      });
       toast.success('Indents exported', { id: toastId });
     } catch {
       toast.error('Failed to export indents', { id: toastId });
@@ -303,9 +303,11 @@ const Purchase = () => {
                         Clear
                       </Button>
                     )}
-                    <Button variant="outline" onClick={exportIndentsCSV} className="gap-2 px-4 font-medium text-xs h-9 text-slate-600 border-slate-200 hover:bg-slate-50 shrink-0">
-                      <Download size={16} /><span>Export</span>
-                    </Button>
+                    <FormatMenu onSelect={exportIndentsCSV}>
+                      <Button variant="outline" className="gap-2 px-4 font-medium text-xs h-9 text-slate-600 border-slate-200 hover:bg-slate-50 shrink-0">
+                        <Download size={16} /><span>Export</span>
+                      </Button>
+                    </FormatMenu>
                     <Button variant="outline" onClick={() => setBulkModalOpen(true)} className="gap-2 px-4 font-medium text-xs h-9 text-slate-700 border-slate-200 hover:bg-slate-50 shrink-0">
                       <Upload size={16} /><span>Bulk Upload</span>
                     </Button>

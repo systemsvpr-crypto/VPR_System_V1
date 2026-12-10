@@ -81,7 +81,7 @@ const MagicToast = ({ message, type, onClose, duration }) => {
 
   return (
     <div
-      className={`pointer-events-auto relative flex flex-col min-w-[320px] max-w-[400px] overflow-hidden rounded-2xl border ${config.border} ${config.bg} backdrop-blur-md shadow-2xl ${config.shadow} transition-all duration-500 ease-out animate-toast-slide-in ${isExiting ? "animate-toast-slide-out" : ""}`}
+      className={`pointer-events-auto relative flex flex-col min-w-[min(320px,calc(100vw-2rem))] max-w-[400px] overflow-hidden rounded-2xl border ${config.border} ${config.bg} backdrop-blur-md shadow-2xl ${config.shadow} transition-all duration-500 ease-out animate-toast-slide-in ${isExiting ? "animate-toast-slide-out" : ""}`}
     >
       {/* Main Content */}
       <div className="flex p-4 items-start gap-4">

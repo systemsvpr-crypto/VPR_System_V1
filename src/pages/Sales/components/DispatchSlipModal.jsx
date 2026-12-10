@@ -21,6 +21,49 @@ const formatDisplayDate = (dateStr) => {
   return dateStr;
 };
 
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const fmtNum = (n) => Number(r2(n)).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+const fmtMoney = (n) => `₹${Number(r2(n)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/**
+ * Adds rate / amount / Kg<->Bag conversion info to a slip item.
+ * unitPrice is per KG; packSize is Kg per bag.
+ */
+const enrichItem = (it) => {
+  const qty = Number(it.quantity) || 0;
+  const unit = String(it.unit || '').toUpperCase();
+  const pack = Number(it.packSize) || 0;
+  const rate = Number(it.unitPrice) || 0;
+  let kg = null;
+  let bags = null;
+  if (unit === 'KG') {
+    kg = qty;
+    bags = pack > 0 ? qty / pack : null;
+  } else if (unit === 'BAG') {
+    bags = qty;
+    kg = pack > 0 ? qty * pack : null;
+  }
+  const converted = unit === 'KG'
+    ? (bags !== null ? `${fmtNum(bags)} Bag` : '—')
+    : unit === 'BAG'
+      ? (kg !== null ? `${fmtNum(kg)} Kg` : '—')
+      : '—';
+  const amount = rate > 0 && kg !== null ? r2(rate * kg) : null;
+  return { ...it, unit, rate, kg, bags, converted, amount };
+};
+
+const enrichSlip = (slip) => {
+  const items = (slip.items || []).map(enrichItem);
+  const sum = (key) => items.reduce((a, it) => a + (it[key] || 0), 0);
+  return {
+    ...slip,
+    items,
+    totalKg: r2(sum('kg')),
+    totalBags: r2(sum('bags')),
+    totalAmount: r2(sum('amount')),
+  };
+};
+
 /**
  * Isolated iframe print function to ensure 100% clean printing
  * with no modal clipping, transforms, or blank-space artifacts.
@@ -76,11 +119,15 @@ const printSlipsToIframe = (slipsToPrint) => {
           <table class="items-table">
             <thead>
               <tr>
-                <th style="width: 35px; text-align: left;">#</th>
+                <th style="width: 28px; text-align: left;">#</th>
                 <th style="text-align: left;">Product Name / Description</th>
-                <th style="width: 100px; text-align: center;">Order No</th>
-                <th style="width: 70px; text-align: right;">Qty</th>
-                <th style="width: 60px; text-align: center;">Unit</th>
+                <th style="width: 80px; text-align: center;">Order No</th>
+                <th style="width: 70px; text-align: center;">Order Date</th>
+                <th style="width: 55px; text-align: right;">Qty</th>
+                <th style="width: 45px; text-align: center;">Unit</th>
+                <th style="width: 80px; text-align: right;">Kg / Bag Conv.</th>
+                <th style="width: 70px; text-align: right;">Rate (₹/Kg)</th>
+                <th style="width: 85px; text-align: right;">Amount (₹)</th>
               </tr>
             </thead>
             <tbody>
@@ -91,8 +138,12 @@ const printSlipsToIframe = (slipsToPrint) => {
                   <td class="col-idx">${i + 1}</td>
                   <td class="col-name">${it.productName}</td>
                   <td class="col-order text-center">${it.orderNumber || '—'}</td>
+                  <td class="col-order text-center">${formatDisplayDate(it.orderDate)}</td>
                   <td class="col-qty text-right"><strong>${it.quantity}</strong></td>
                   <td class="col-unit text-center">${it.unit}</td>
+                  <td class="col-conv text-right">${it.converted}</td>
+                  <td class="col-conv text-right">${it.rate > 0 ? fmtMoney(it.rate) : '—'}</td>
+                  <td class="col-amt text-right">${it.amount !== null ? fmtMoney(it.amount) : '—'}</td>
                 </tr>
               `
                 )
@@ -100,9 +151,12 @@ const printSlipsToIframe = (slipsToPrint) => {
             </tbody>
             <tfoot>
               <tr>
-                <td colspan="3" class="foot-label">Total Items: ${slip.items.length}</td>
+                <td colspan="4" class="foot-label">Total Items: ${slip.items.length}</td>
                 <td class="foot-qty text-right">${slip.totalQty}</td>
                 <td class="foot-unit text-center">TOTAL</td>
+                <td class="foot-unit text-right">${slip.totalKg > 0 ? fmtNum(slip.totalKg) + ' Kg' : ''}${slip.totalBags > 0 ? '<br/>' + fmtNum(slip.totalBags) + ' Bag' : ''}</td>
+                <td class="foot-unit"></td>
+                <td class="foot-amt text-right">${slip.totalAmount > 0 ? fmtMoney(slip.totalAmount) : '—'}</td>
               </tr>
             </tfoot>
           </table>
@@ -276,6 +330,17 @@ const printSlipsToIframe = (slipsToPrint) => {
           .col-qty {
             font-size: 13px;
           }
+          .col-conv {
+            font-size: 11px;
+            color: #475569;
+            white-space: nowrap;
+          }
+          .col-amt, .foot-amt {
+            font-weight: 800;
+            white-space: nowrap;
+          }
+          .foot-amt { font-size: 13px; }
+          .items-table th, .items-table td { padding-left: 6px; padding-right: 6px; }
           .col-unit {
             font-weight: 700;
             color: #475569;
@@ -382,7 +447,7 @@ export const DispatchSlipModal = ({
   // Normalize data into slips list
   const normalizedSlips = useMemo(() => {
     if (Array.isArray(slips) && slips.length > 0) {
-      return slips.filter((s) => s.items && s.items.length > 0);
+      return slips.filter((s) => s.items && s.items.length > 0).map(enrichSlip);
     }
 
     if (Array.isArray(parties) && parties.length > 0) {
@@ -396,6 +461,9 @@ export const DispatchSlipModal = ({
               quantity: Number(l.suggested),
               unit: l.unit || 'BAG',
               orderNumber: l.orderNumber || '—',
+              orderDate: l.orderDate || '',
+              unitPrice: l.unitPrice || 0,
+              packSize: l.packSize || 0,
             }));
 
           const totalQty = items.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
@@ -410,7 +478,8 @@ export const DispatchSlipModal = ({
             totalItems: items.length,
           };
         })
-        .filter((s) => s.items.length > 0);
+        .filter((s) => s.items.length > 0)
+        .map(enrichSlip);
     }
 
     return [];
@@ -439,12 +508,12 @@ export const DispatchSlipModal = ({
 
   return (
     <Modal open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <ModalContent className="max-w-4xl max-h-[92vh] flex flex-col">
-        <ModalHeader>
+      <ModalContent className="max-w-5xl w-[96vw] max-h-[94vh] sm:max-h-[92vh] flex flex-col">
+        <ModalHeader className="flex-wrap px-4 sm:px-6">
           <div className="w-9 h-9 rounded-xl bg-primary/10 flex items-center justify-center text-primary">
             <PackageCheck size={18} />
           </div>
-          <div className="flex-1">
+          <div className="flex-1 min-w-0">
             <ModalTitle className="text-base font-semibold text-slate-800">
               Mini Dispatch Slips (Party-wise)
             </ModalTitle>
@@ -452,14 +521,14 @@ export const DispatchSlipModal = ({
               Generated separate dispatch slips party-wise & date-wise ready for print or saving.
             </ModalDescription>
           </div>
-          <div className="flex items-center gap-2 mr-6">
-            <div className="flex items-center gap-1.5 text-xs text-slate-600 bg-slate-100 px-2.5 py-1.5 rounded-lg border border-slate-200">
+          <div className="flex items-center gap-2 sm:mr-6 w-full sm:w-auto order-last sm:order-none basis-full sm:basis-auto">
+            <div className="flex items-center gap-1.5 w-full sm:w-auto min-w-0 text-xs text-slate-600 bg-slate-100 px-2.5 py-1.5 rounded-lg border border-slate-200">
               <Filter size={13} className="text-slate-500" />
               <span className="font-medium text-slate-500">Party:</span>
               <select
                 value={selectedPartyFilter}
                 onChange={(e) => setSelectedPartyFilter(e.target.value)}
-                className="bg-transparent font-semibold text-slate-800 focus:outline-none cursor-pointer"
+                className="bg-transparent font-semibold text-slate-800 focus:outline-none cursor-pointer min-w-0 flex-1 sm:flex-none sm:max-w-[220px] truncate"
               >
                 <option value="ALL">All Parties ({partyOptions.length})</option>
                 {partyOptions.map((party) => (
@@ -472,7 +541,7 @@ export const DispatchSlipModal = ({
           </div>
         </ModalHeader>
 
-        <ModalBody className="p-6 overflow-y-auto flex-1 bg-slate-100/50">
+        <ModalBody className="px-2 py-2 sm:p-6 overflow-y-auto flex-1 bg-slate-100/50">
           {displayedSlips.length === 0 ? (
             <div className="p-12 text-center bg-white rounded-xl border border-slate-200">
               <FileText size={36} className="mx-auto text-slate-300 mb-2" />
@@ -482,11 +551,11 @@ export const DispatchSlipModal = ({
               </p>
             </div>
           ) : (
-            <div className="space-y-6">
+            <div className="space-y-4 sm:space-y-6">
               {displayedSlips.map((slip, index) => (
                 <div
                   key={`${slip.partyName}-${index}`}
-                  className="bg-white border border-slate-300 rounded-xl p-5 shadow-xs transition-shadow relative"
+                  className="bg-white border border-slate-300 rounded-xl p-3 sm:p-5 shadow-xs transition-shadow relative"
                 >
                   {/* Slip Header */}
                   <div className="border-b-2 border-slate-900 pb-3 mb-3">
@@ -509,7 +578,7 @@ export const DispatchSlipModal = ({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2 mt-3 pt-2 border-t border-slate-200 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 sm:gap-2 mt-3 pt-2 border-t border-slate-200 text-xs">
                       <div className="flex items-center gap-1.5">
                         <User size={13} className="text-slate-500 shrink-0" />
                         <span className="text-slate-500">Party:</span>
@@ -517,7 +586,7 @@ export const DispatchSlipModal = ({
                           {slip.partyName}
                         </strong>
                       </div>
-                      <div className="flex items-center gap-1.5 justify-end">
+                      <div className="flex items-center gap-1.5 sm:justify-end flex-wrap">
                         <Building2 size={13} className="text-slate-500 shrink-0" />
                         <span className="text-slate-500">Godown / Location:</span>
                         <strong className="text-slate-800 font-semibold">{slip.locationName}</strong>
@@ -526,14 +595,19 @@ export const DispatchSlipModal = ({
                   </div>
 
                   {/* Items Table */}
-                  <table className="w-full text-xs border-collapse my-2">
+                  <div className="overflow-x-auto -mx-1 px-1">
+                  <table className="w-full min-w-[720px] text-xs border-collapse my-2">
                     <thead>
                       <tr className="border-b border-slate-300 text-slate-700 bg-slate-50">
                         <th className="py-2 px-2 text-left w-10 font-bold">#</th>
                         <th className="py-2 px-2 text-left font-bold">Product Name / Description</th>
                         <th className="py-2 px-2 text-center w-24 font-bold">Order No</th>
+                        <th className="py-2 px-2 text-center font-bold whitespace-nowrap">Order Date</th>
                         <th className="py-2 px-2 text-right w-20 font-bold">Qty</th>
                         <th className="py-2 px-2 text-center w-16 font-bold">Unit</th>
+                        <th className="py-2 px-2 text-right font-bold whitespace-nowrap">Kg / Bag Conv.</th>
+                        <th className="py-2 px-2 text-right font-bold whitespace-nowrap">Rate (₹/Kg)</th>
+                        <th className="py-2 px-2 text-right font-bold whitespace-nowrap">Amount (₹)</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
@@ -544,18 +618,28 @@ export const DispatchSlipModal = ({
                           <td className="py-2 px-2 text-center text-slate-500 font-mono text-[11px]">
                             {item.orderNumber || '—'}
                           </td>
+                          <td className="py-2 px-2 text-center text-slate-500 font-mono text-[11px] whitespace-nowrap">
+                            {formatDisplayDate(item.orderDate)}
+                          </td>
                           <td className="py-2 px-2 text-right font-bold text-slate-900 text-sm">
                             {item.quantity}
                           </td>
                           <td className="py-2 px-2 text-center text-slate-600 font-semibold uppercase text-[11px]">
                             {item.unit}
                           </td>
+                          <td className="py-2 px-2 text-right text-slate-600 whitespace-nowrap">{item.converted}</td>
+                          <td className="py-2 px-2 text-right text-slate-600 whitespace-nowrap">
+                            {item.rate > 0 ? fmtMoney(item.rate) : '—'}
+                          </td>
+                          <td className="py-2 px-2 text-right font-bold text-slate-900 whitespace-nowrap">
+                            {item.amount !== null ? fmtMoney(item.amount) : '—'}
+                          </td>
                         </tr>
                       ))}
                     </tbody>
                     <tfoot>
                       <tr className="border-t-2 border-slate-900 font-bold bg-slate-50/70">
-                        <td colSpan={3} className="py-2 px-2 text-slate-800 text-xs">
+                        <td colSpan={4} className="py-2 px-2 text-slate-800 text-xs">
                           Total Items: {slip.items.length}
                         </td>
                         <td className="py-2 px-2 text-right text-slate-900 text-sm font-black">
@@ -564,17 +648,26 @@ export const DispatchSlipModal = ({
                         <td className="py-2 px-2 text-center text-slate-600 uppercase text-[11px]">
                           TOTAL
                         </td>
+                        <td className="py-2 px-2 text-right text-slate-600 text-[11px] whitespace-nowrap">
+                          {slip.totalKg > 0 && <div>{fmtNum(slip.totalKg)} Kg</div>}
+                          {slip.totalBags > 0 && <div>{fmtNum(slip.totalBags)} Bag</div>}
+                        </td>
+                        <td />
+                        <td className="py-2 px-2 text-right text-slate-900 font-black whitespace-nowrap">
+                          {slip.totalAmount > 0 ? fmtMoney(slip.totalAmount) : '—'}
+                        </td>
                       </tr>
                     </tfoot>
                   </table>
+                  </div>
 
                   {/* Slip Signatures & Stamp Footer */}
-                  <div className="mt-8 pt-4 border-t border-dashed border-slate-300 flex justify-between items-end text-[11px] text-slate-500">
+                  <div className="mt-6 sm:mt-8 pt-4 border-t border-dashed border-slate-300 flex flex-wrap gap-3 justify-between items-end text-[11px] text-slate-500">
                     <div>
                       <div className="w-36 border-b border-slate-400 mb-1" />
                       <span>Prepared By (Dispatch)</span>
                     </div>
-                    <div className="text-center font-mono text-[10px] text-slate-400">
+                    <div className="text-center font-mono text-[10px] text-slate-400 hidden sm:block">
                       Generated via VPR Systems
                     </div>
                     <div className="text-right">
@@ -588,7 +681,7 @@ export const DispatchSlipModal = ({
           )}
         </ModalBody>
 
-        <ModalFooter className="flex items-center justify-between border-t border-slate-200">
+        <ModalFooter className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200">
           <span className="text-xs text-slate-500">
             Showing {displayedSlips.length} of {normalizedSlips.length} slip(s)
           </span>

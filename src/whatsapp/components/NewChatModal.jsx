@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import Papa from "papaparse";
+import FormatMenu from "@/components/FormatMenu";
+import { downloadTable, parseSpreadsheetFile, SPREADSHEET_ACCEPT } from "@/lib/spreadsheetIO";
 import {
   X,
   MessageSquarePlus,
@@ -362,23 +363,17 @@ export default function NewChatModal({ templates, isSending, sendProgress, onClo
     });
   };
 
-  const handleDownloadSampleCsv = () => {
-    const csvContent = Papa.unparse({
-      fields: ["phone_number", "display_name"],
-      data: [
+  const handleDownloadSampleCsv = (format = "csv") => {
+    downloadTable({
+      rows: [
+        ["phone_number", "display_name"],
         ["+91 98765 43210", "Ramesh Kumar"],
         ["+91 87654 32109", "Priya Singh"],
       ],
+      filename: "whatsapp_bulk_contacts_sample",
+      format,
+      sheetName: "Contacts",
     });
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.setAttribute("href", url);
-    link.setAttribute("download", "whatsapp_bulk_contacts_sample.csv");
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
   };
 
   const handleBulkFileChange = (e) => {
@@ -389,10 +384,8 @@ export default function NewChatModal({ templates, isSending, sendProgress, onClo
     setCsvImportSummary(null);
     setCsvImportErrors([]);
 
-    Papa.parse(file, {
-      header: true,
-      skipEmptyLines: true,
-      complete: async (results) => {
+    parseSpreadsheetFile(file).then(
+      async (results) => {
         const validRows = [];
         const errors = [];
 
@@ -425,11 +418,12 @@ export default function NewChatModal({ templates, isSending, sendProgress, onClo
           if (bulkFileInputRef.current) bulkFileInputRef.current.value = "";
         }
       },
-      error: (err) => {
+      (err) => {
         setIsImportingCsv(false);
-        setCsvImportErrors([`Failed to parse CSV: ${err.message}`]);
+        setCsvImportErrors([`Failed to parse file: ${err.message}`]);
+        if (bulkFileInputRef.current) bulkFileInputRef.current.value = "";
       },
-    });
+    );
   };
 
   const handleSelectTemplate = (tpl) => {
@@ -688,15 +682,16 @@ export default function NewChatModal({ templates, isSending, sendProgress, onClo
               {contactMode === "bulk" && (
                 <div className="space-y-3">
                   <div className="flex gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={handleDownloadSampleCsv}
-                      className="flex-1 gap-1.5 h-9 text-xs font-medium text-slate-600 border-slate-200 hover:bg-slate-50"
-                    >
-                      <Download size={13} />
-                      Sample CSV
-                    </Button>
+                    <FormatMenu onSelect={handleDownloadSampleCsv}>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="flex-1 gap-1.5 h-9 text-xs font-medium text-slate-600 border-slate-200 hover:bg-slate-50"
+                      >
+                        <Download size={13} />
+                        Sample File
+                      </Button>
+                    </FormatMenu>
                     <label className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg h-9 bg-primary text-primary-foreground text-xs font-medium hover:bg-primary/90 transition-colors">
                       {isImportingCsv ? (
                         <>
@@ -704,13 +699,13 @@ export default function NewChatModal({ templates, isSending, sendProgress, onClo
                         </>
                       ) : (
                         <>
-                          <Upload size={13} /> Import CSV
+                          <Upload size={13} /> Import CSV / Excel
                         </>
                       )}
                       <input
                         ref={bulkFileInputRef}
                         type="file"
-                        accept=".csv"
+                        accept={SPREADSHEET_ACCEPT}
                         className="hidden"
                         disabled={isImportingCsv}
                         onChange={handleBulkFileChange}
@@ -718,7 +713,7 @@ export default function NewChatModal({ templates, isSending, sendProgress, onClo
                     </label>
                   </div>
                   <p className="text-[11px] text-slate-400 leading-relaxed">
-                    CSV columns: <code className="font-mono text-slate-600">phone_number</code> (required, with country
+                    CSV / Excel columns: <code className="font-mono text-slate-600">phone_number</code> (required, with country
                     code) and <code className="font-mono text-slate-600">display_name</code> (optional).
                   </p>
 

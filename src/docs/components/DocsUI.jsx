@@ -8,6 +8,7 @@ import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter } from "@/comp
 import Pagination from "@/components/ui/pagination";
 import { DOCS_DATA_CHANGED_EVENT } from "../services/docsApi";
 import { resolvePageSize } from "@/lib/pagination";
+import { downloadTable } from "@/lib/spreadsheetIO";
 
 // ---------------------------------------------------------------------------
 // Data hooks
@@ -515,13 +516,12 @@ export const Spinner = ({ className = "border-white" }) => (
   <div className={`animate-spin rounded-full h-3.5 w-3.5 border-t-2 border-b-2 ${className}`} />
 );
 
-// Simple CSV export used by list pages. rows: array of arrays incl. header.
-export const exportCsv = (rows, fileName) => {
-  const csv = rows.map((r) => r.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
-  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `${fileName}_${new Date().toISOString().slice(0, 10)}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
-};
+// Simple export used by list pages. rows: array of arrays incl. header.
+// format: "csv" | "xlsx".
+export const exportCsv = (rows, fileName, format = "csv") =>
+  downloadTable({
+    rows: rows.map((r) => r.map((c) => c ?? "")),
+    filename: `${fileName}_${new Date().toISOString().slice(0, 10)}`,
+    format,
+    sheetName: fileName,
+  });

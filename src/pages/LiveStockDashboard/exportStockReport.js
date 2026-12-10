@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import { downloadExcelJsWorkbook } from '@/lib/spreadsheetIO';
 
 const HEADER_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9E6F5' } };
 const THIN_BORDER = { style: 'thin', color: { argb: 'FFB9C4D0' } };
@@ -138,20 +139,11 @@ const addStockSheet = (workbook, products, date) => {
   sheet.getColumn(7).width = 34; // Current Stock (Godowns)
 };
 
-export const exportStockReport = async (products, date) => {
+export const exportStockReport = async (products, date, format = 'xlsx') => {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'VPR Systems';
 
   addStockSheet(workbook, products, date);
 
-  const buffer = await workbook.xlsx.writeBuffer();
-  const blob = new Blob([buffer], { type: 'application/octet-stream' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `Product_Wise_Stock_Report_${date}.xlsx`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  await downloadExcelJsWorkbook(workbook, `Product_Wise_Stock_Report_${date}`, format);
 };

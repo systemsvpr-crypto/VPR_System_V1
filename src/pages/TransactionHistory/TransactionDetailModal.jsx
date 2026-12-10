@@ -267,7 +267,7 @@ const TransactionDetailModal = ({ open, onClose, log, masterCache = {} }) => {
 
               {diffEntries.length > 0 ? (
                 <div className="border border-slate-200 rounded-xl overflow-hidden shadow-xs">
-                  <table className="w-full text-left text-xs border-collapse">
+                  <div className="overflow-x-auto"><table className="w-full text-left text-xs border-collapse">
                     <thead>
                       <tr className="bg-slate-100/70 border-b border-slate-200 text-slate-600 font-semibold">
                         <th className="py-2.5 px-3.5 w-1/3">Field</th>
@@ -290,7 +290,7 @@ const TransactionDetailModal = ({ open, onClose, log, masterCache = {} }) => {
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                  </table></div>
                 </div>
               ) : (
                 <div className="text-xs text-slate-500 italic p-3 bg-slate-50 rounded-lg">

@@ -65,8 +65,8 @@ const DeleteConfirmModal = ({ isOpen, onClose, transaction, onConfirm, loading, 
           </h2>
         </ModalHeader>
         <ModalBody>
-          <div className="grid grid-cols-5 gap-6">
-            <div className="col-span-2 space-y-4">
+          <div className="grid grid-cols-1 lg:grid-cols-5 gap-4 lg:gap-6">
+            <div className="lg:col-span-2 space-y-4">
               <div className="bg-slate-50 rounded-lg p-3 text-sm space-y-1">
                 <div><span className="text-slate-500">Type:</span> <span className="font-medium">{txnType}</span></div>
                 <div><span className="text-slate-500">Product:</span> <span className="font-medium">{productName}</span></div>
@@ -82,7 +82,7 @@ const DeleteConfirmModal = ({ isOpen, onClose, transaction, onConfirm, loading, 
                 <div className="text-red-600 text-xs font-medium mt-2">This permanently removes the transaction from the database. This cannot be undone.</div>
               </div>
             </div>
-            <div className="col-span-3">
+            <div className="lg:col-span-3">
               <ImpactPreview loading={impactStatus === 'loading'} error={impactStatus === 'error'} data={impactData} productName={productName} deletedTransaction={transaction} />
             </div>
           </div>

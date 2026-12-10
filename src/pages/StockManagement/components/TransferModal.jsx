@@ -629,8 +629,8 @@ const TransferModal = ({ isOpen, onClose, products, godowns, productStockMap = {
                 </button>
               </div>
             )}
-            <div className={isEditing ? "grid grid-cols-5 gap-6" : ""}>
-              <div className={isEditing ? "col-span-2 space-y-4" : "space-y-4"}>
+            <div className={isEditing ? "grid grid-cols-1 lg:grid-cols-5 gap-4 lg:gap-6" : ""}>
+              <div className={isEditing ? "lg:col-span-2 space-y-4" : "space-y-4"}>
                 {useGroupingPicker ? (
                   <>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -822,7 +822,7 @@ const TransferModal = ({ isOpen, onClose, products, godowns, productStockMap = {
                               </div>
 
                               {!cfg.collapsed && (
-                                <div className="max-h-60 overflow-y-auto">
+                                <div className="max-h-60 overflow-y-auto overflow-x-auto">
                                   <table className="w-full text-sm text-left">
                                     <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold text-xs sticky top-0 z-10">
                                       <tr>
@@ -1073,7 +1073,7 @@ const TransferModal = ({ isOpen, onClose, products, godowns, productStockMap = {
                         </Dropdown>
                       </div>
                     )}
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-sm font-medium text-slate-700 mb-1">From Godown</label>
                         <Select value={form.from_godown_id} onValueChange={(v) => { setForm({ ...form, from_godown_id: v }); setErrors(p => ({ ...p, from_godown_id: undefined, to_godown_id: undefined })); }}>
@@ -1096,7 +1096,7 @@ const TransferModal = ({ isOpen, onClose, products, godowns, productStockMap = {
                         {isEditing ? 'At time of entry' : 'Available at source'}: <span className="font-semibold">{formatQty(stockBalance)}</span>
                       </div>
                     )}
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-sm font-medium text-slate-700 mb-1">Quantity</label>
                         <Input type="number" step="0.01" min="0" placeholder="Qty" value={form.qty}
@@ -1116,7 +1116,7 @@ const TransferModal = ({ isOpen, onClose, products, godowns, productStockMap = {
                 )}
               </div>
               {isEditing && (
-                <div className="col-span-3 space-y-4">
+                <div className="lg:col-span-3 space-y-4">
                   <ImpactPreview loading={impactStatus === 'loading'} error={impactStatus === 'error'} data={impactData} productName={productName} />
                 </div>
               )}

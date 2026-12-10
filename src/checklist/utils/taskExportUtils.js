@@ -1,4 +1,4 @@
-import * as XLSX from "xlsx";
+import { downloadTable } from "@/lib/spreadsheetIO";
 
 /**
  * Parses user names if stored as a JSON string or object
@@ -208,13 +208,14 @@ const calculateColumnWidths = (data, headers) => {
 };
 
 /**
- * Generates and triggers download of Excel file (.xlsx)
+ * Generates and triggers download of the tasks as Excel (.xlsx) or CSV
  * 
  * @param {Object} options
  * @param {Array} options.tasks - List of raw task objects
  * @param {string} options.tab - Active tab identifier ('checklist' | 'delegation' | 'ea' | 'maintenance')
  * @param {string} [options.filterSummary] - Optional summary of applied filters for filename
  * @param {string} [options.customFilename] - Optional full filename
+ * @param {'xlsx'|'csv'} [options.format] - Output format (default xlsx)
  * @returns {number} Number of exported records
  */
 export const exportTasksToExcel = ({
@@ -222,6 +223,7 @@ export const exportTasksToExcel = ({
   tab = "checklist",
   filterSummary = "",
   customFilename = "",
+  format = "xlsx",
 }) => {
   if (!tasks || tasks.length === 0) {
     throw new Error("No tasks available to export.");
@@ -238,16 +240,6 @@ export const exportTasksToExcel = ({
   const transformedRows = tasks.map((task) => transformTaskForExport(task, tab));
   const headers = Object.keys(transformedRows[0] || {});
 
-  // Create workbook and worksheet
-  const workbook = XLSX.utils.book_new();
-  const worksheet = XLSX.utils.json_to_sheet(transformedRows, { header: headers });
-
-  // Auto-fit column widths
-  worksheet["!cols"] = calculateColumnWidths(transformedRows, headers);
-
-  // Append sheet to workbook
-  XLSX.utils.book_append_sheet(workbook, worksheet, sheetName);
-
   // Generate filename
   let filename = customFilename;
   if (!filename) {
@@ -259,7 +251,14 @@ export const exportTasksToExcel = ({
     filename = `${tabName}_Tasks${cleanFilterSummary}_${today}.xlsx`;
   }
 
-  // Trigger file download
-  XLSX.writeFile(workbook, filename);
+  // Trigger file download (extension is set to match the format)
+  downloadTable({
+    rows: transformedRows,
+    headers,
+    filename,
+    format,
+    sheetName,
+    cols: calculateColumnWidths(transformedRows, headers),
+  });
   return transformedRows.length;
 };

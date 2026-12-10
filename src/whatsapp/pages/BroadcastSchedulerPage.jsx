@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
-import Papa from "papaparse";
+import FormatMenu from "@/components/FormatMenu";
+import { downloadTable, parseSpreadsheetFile, SPREADSHEET_ACCEPT } from "@/lib/spreadsheetIO";
 import {
   fetchApprovedTemplates,
   fetchPendingTemplates,
@@ -607,35 +608,28 @@ export default function BroadcastSchedulerPage() {
     }
   };
 
-  const handleDownloadSample = () => {
-    const csvContent = Papa.unparse({
-      fields: ["display_name", "phone_number"],
-      data: [
+  const handleDownloadSample = (format = "csv") => {
+    downloadTable({
+      rows: [
+        ["display_name", "phone_number"],
         ["Rahul Sharma", "9876543210"],
         ["Priya Singh", "9123456789"],
       ],
+      filename: "whatsapp_bulk_contacts_sample",
+      format,
+      sheetName: "Contacts",
     });
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.setAttribute("href", url);
-    link.setAttribute("download", "whatsapp_bulk_contacts_sample.csv");
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
   };
 
   const handleFileUpload = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    Papa.parse(file, {
-      header: true,
-      skipEmptyLines: true,
-      complete: (results) => {
+    parseSpreadsheetFile(file).then(
+      (results) => {
         const rows = results.data || [];
         if (rows.length === 0) {
-          showToast("No data found in uploaded CSV file", "warning");
+          showToast("No data found in uploaded file", "warning");
           if (e.target) e.target.value = "";
           return;
         }
@@ -670,11 +664,11 @@ export default function BroadcastSchedulerPage() {
         setCsvPreviewOpen(true);
         if (e.target) e.target.value = "";
       },
-      error: (err) => {
+      (err) => {
         showToast(`Failed to parse file: ${err.message}`, "error");
         if (e.target) e.target.value = "";
       },
-    });
+    );
   };
 
   const handleConfirmModalImport = async (validRowsToSave) => {
@@ -1535,19 +1529,21 @@ export default function BroadcastSchedulerPage() {
                     <div className="flex items-center gap-2.5 flex-1 min-w-0">
                       <FileSpreadsheet size={18} className="text-primary shrink-0" />
                       <div className="min-w-0">
-                        <p className="text-xs font-semibold text-slate-700">Bulk Contact CSV Upload</p>
+                        <p className="text-xs font-semibold text-slate-700">Bulk Contact CSV / Excel Upload</p>
                         <p className="text-[11px] text-slate-500 truncate">
-                          Upload CSV containing &quot;Name&quot; and &quot;Phone&quot; columns
+                          Upload CSV or Excel containing &quot;Name&quot; and &quot;Phone&quot; columns
                         </p>
                       </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
-                      <Button type="button" variant="outline" onClick={handleDownloadSample} className={`${outlineBtnCls} flex-1 sm:flex-initial`}>
-                        <Download size={13} /> Sample
-                      </Button>
+                      <FormatMenu onSelect={handleDownloadSample}>
+                        <Button type="button" variant="outline" className={`${outlineBtnCls} flex-1 sm:flex-initial`}>
+                          <Download size={13} /> Sample
+                        </Button>
+                      </FormatMenu>
                       <label className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg bg-primary text-primary-foreground text-xs font-medium cursor-pointer hover:bg-primary/90 transition-colors">
-                        <UploadCloud size={14} /> Import CSV
-                        <input type="file" accept=".csv" onChange={handleFileUpload} className="hidden" />
+                        <UploadCloud size={14} /> Import CSV / Excel
+                        <input type="file" accept={SPREADSHEET_ACCEPT} onChange={handleFileUpload} className="hidden" />
                       </label>
                     </div>
                   </div>
@@ -2296,7 +2292,7 @@ export default function BroadcastSchedulerPage() {
 
             <div>
               <label className={labelCls}>Schedule Type</label>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {[
                   { id: "schedule", label: "One-time Scheduled", icon: CalendarIcon },
                   { id: "recurring", label: "Recurring Schedule", icon: Repeat },

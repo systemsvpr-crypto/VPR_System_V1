@@ -2226,7 +2226,7 @@ function DelegationDataPage() {
                               }
                             />
                           </div>
-                          <div className="grid grid-cols-2 gap-4">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                             <div className="space-y-1">
                               <p className="text-[10px] text-gray-400 uppercase font-semibold">
                                 Timestamp
@@ -2945,7 +2945,7 @@ function DelegationDataPage() {
                                 </div>
                               </div>
 
-                              <div className="grid grid-cols-2 gap-4">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div className="space-y-1">
                                   <p className="text-[10px] text-gray-400 uppercase font-semibold">
                                     Department
@@ -2972,7 +2972,7 @@ function DelegationDataPage() {
                                 </div>
                               </div>
 
-                              <div className="grid grid-cols-2 gap-4 pt-2 border-t border-gray-50">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-gray-50">
                                 <div className="space-y-1">
                                   <p className="text-[10px] text-green-500 uppercase font-semibold">
                                     Planned Date
@@ -2998,7 +2998,7 @@ function DelegationDataPage() {
                               </div>
 
                               <div className="space-y-3 pt-3 border-t border-gray-50">
-                                <div className="grid grid-cols-2 gap-4">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                   <div className="space-y-1">
                                     <p className="text-[10px] text-gray-400 uppercase font-semibold">
                                       Status

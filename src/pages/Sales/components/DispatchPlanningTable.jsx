@@ -12,6 +12,7 @@ import {
   convertQtyToMasterUnit, convertQtyFromMasterUnit, calcKgLineAmount, deleteOrderItemsBulk, deleteDispatchPlansBulk,
   cancelPendingQty, generateNextDispatchNumbers,
 } from '../../../services/salesService';
+import { getPackagingSize } from '../../../services/purchaseService';
 import { getAllProductStock } from '../../../services/masterService';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -169,8 +170,11 @@ const DispatchPlanningTable = ({ godowns, searchTerm, dispatchFilter, onSearchCh
           slip.items.push({
             productName: item.productName,
             quantity: qty,
-            unit: item.unit || 'BAG',
+            unit: (getDraft(item, 'unit') || item.unit || 'BAG').toUpperCase(),
             orderNumber: item.sales_orders?.order_number || '—',
+            orderDate: item.sales_orders?.order_date || '',
+            unitPrice: Number(item.unit_price) || 0,
+            packSize: getPackagingSize(item.products) || 0,
           });
           slip.totalQty = Math.round((slip.totalQty + qty) * 100) / 100;
         });
@@ -206,8 +210,11 @@ const DispatchPlanningTable = ({ godowns, searchTerm, dispatchFilter, onSearchCh
       slip.items.push({
         productName: r.productName,
         quantity: qty,
-        unit: r.unit,
+        unit: String(r.unit || '').toUpperCase(),
         orderNumber: r.orderNumber,
+        orderDate: r.orderDate || '',
+        unitPrice: r.unitPrice || 0,
+        packSize: getPackagingSize(r.plan?.sales_order_items?.products) || 0,
       });
       slip.totalQty = Math.round((slip.totalQty + qty) * 100) / 100;
     });

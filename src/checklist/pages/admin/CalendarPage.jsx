@@ -950,7 +950,7 @@ const CalendarPage = () => {
                               )}
 
                               {/* Meta Info Grid */}
-                              <div className="grid grid-cols-2 gap-8 py-5 border-y border-gray-100">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-8 py-5 border-y border-gray-100">
                                 <div>
                                   <p className="text-[9px] font-black text-gray-400 uppercase mb-2 tracking-widest">
                                     Operator Name

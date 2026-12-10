@@ -123,7 +123,7 @@ const FreightRateModal = ({ isOpen, onClose, onSuccess, transporters: propTransp
           </div>
 
           {/* Rates */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="text-xs font-medium text-slate-600 mb-1 block">Rate With GST (₹/KG) *</label>
               <Input

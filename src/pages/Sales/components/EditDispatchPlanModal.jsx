@@ -202,7 +202,7 @@ const EditDispatchPlanModal = ({ isOpen, onClose, plan, godowns = [], user, onSu
             )}
 
             {/* Quantity and Unit */}
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <label className="font-semibold text-slate-700 flex items-center gap-1">
                   <Package size={13} className="text-slate-400" /> Dispatch Qty <span className="text-red-500">*</span>
@@ -230,7 +230,7 @@ const EditDispatchPlanModal = ({ isOpen, onClose, plan, godowns = [], user, onSu
             </div>
 
             {/* Unit Price and Total */}
-            <div className="grid grid-cols-2 gap-3 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               <div className="space-y-1">
                 <label className="font-semibold text-slate-700">Unit Price (₹/KG)</label>
                 <Input

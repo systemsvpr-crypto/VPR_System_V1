@@ -3148,7 +3148,7 @@ const AllTasks = () => {
                                 </div>
                               </div>
 
-                              <div className="grid grid-cols-2 gap-4">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div className="space-y-1">
                                   <p className="text-[10px] text-gray-400 uppercase font-semibold">
                                     Assigned To
@@ -3256,7 +3256,7 @@ const AllTasks = () => {
                                 </div>
                               </div>
 
-                              <div className="grid grid-cols-2 gap-4 pt-1 border-t border-gray-50">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1 border-t border-gray-50">
                                 <div className="space-y-1">
                                   <p className="text-[10px] text-gray-400 uppercase font-semibold">
                                     Planned Date
@@ -3749,7 +3749,7 @@ const AllTasks = () => {
                   {/* Conditional Fields for Completed Status */}
                   {updateForm.status === "Completed" && (
                     <div className="space-y-4 animate-in fade-in slide-in-from-top-2 duration-300">
-                      <div className="grid grid-cols-2 gap-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
                           <label className="block text-xs font-bold text-gray-500 uppercase mb-1">
                             Part Replaced
@@ -3825,7 +3825,7 @@ const AllTasks = () => {
                           placeholder="Enter any additional remarks..."
                         ></textarea>
                       </div>
-                      <div className="grid grid-cols-2 gap-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <label className="flex flex-col items-center justify-center p-4 border-2 border-dashed border-gray-300 rounded-lg cursor-pointer hover:bg-gray-50 transition-colors">
                           <Upload className="h-6 w-6 text-gray-400 mb-2" />
                           <span className="text-xs font-bold text-gray-500">
