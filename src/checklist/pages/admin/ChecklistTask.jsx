@@ -77,11 +77,9 @@ const FREQUENCY_OPTIONS = [
   "End of 4rth week",
 ];
 
-// Checklist tasks are recurring by nature, so "One Time" is excluded there.
+// Checklist assignment offers only Daily / Weekly / Monthly.
 // Delegation tasks are always one-time, so that's the only option shown.
-const CHECKLIST_FREQUENCY_OPTIONS = FREQUENCY_OPTIONS.filter(
-  (opt) => opt !== "One Time (No Recurrence)",
-);
+const CHECKLIST_FREQUENCY_OPTIONS = ["Daily", "Weekly", "Monthly"];
 const DELEGATION_FREQUENCY_OPTIONS = ["One Time (No Recurrence)"];
 
 const defaultTask = (isDelegation = false) => {

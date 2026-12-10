@@ -188,10 +188,10 @@ const formatOrders = (orders = []) => {
       ...i,
       dispatch_plans: (i.dispatch_plans || []).map(p => {
         const { transactions, ...plan } = p;
-        const already_dispatched = (transactions || [])
-          .filter(t => !t.is_void)
-          .reduce((sum, t) => sum + Number(t.qty), 0);
-        return { ...plan, already_dispatched };
+        const liveTxns = (transactions || []).filter(t => !t.is_void);
+        const already_dispatched = liveTxns.reduce((sum, t) => sum + Number(t.qty), 0);
+        const dispatched_godown_ids = [...new Set(liveTxns.map(t => t.godown_id).filter(Boolean))];
+        return { ...plan, already_dispatched, dispatched_godown_ids };
       }),
     }));
     const computedTotal = items.length > 0
@@ -258,7 +258,7 @@ export const getOrdersPage = async ({
       .from('sales_orders')
       .select(`*, process_type, customers:customer_id(name),
         sales_order_items(*, products:product_id(name, unit, mux), godowns:godown_id(name),
-          dispatch_plans(*, transactions(qty, is_void)))`, { count: 'exact' })
+          dispatch_plans(*, godowns:godown_id(name), transactions(qty, is_void, godown_id)))`, { count: 'exact' })
       .order('created_at', { ascending: false });
 
     if (typeFilter) {
@@ -324,7 +324,7 @@ export const getAllOrders = async () => {
     .from('sales_orders')
     .select(`*, process_type, customers:customer_id(name),
       sales_order_items(*, products:product_id(name, unit, mux), godowns:godown_id(name),
-        dispatch_plans(*, transactions(qty, is_void)))`)
+        dispatch_plans(*, godowns:godown_id(name), transactions(qty, is_void, godown_id)))`)
     .order('created_at', { ascending: false }));
   if (!orders || orders.length === 0) return [];
 

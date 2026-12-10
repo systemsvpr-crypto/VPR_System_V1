@@ -4,7 +4,7 @@ import { Search, ShoppingCart, Plus, ClipboardList, Sparkles, Factory, Bell, Che
 import toast from 'react-hot-toast';
 import useAuthStore from '../../store/authStore';
 import { getOrdersPage, deleteOrder, deleteOrdersBulk } from '../../services/salesService';
-import { getAllProducts, getAllGodowns } from '../../services/masterService';
+import { getAllProducts, getAllGodowns, getAllProductStock } from '../../services/masterService';
 import { getAllCustomers } from '../../services/customerService';
 import { getAllRanks } from '../../services/rankService';
 import { getAllPricingGroups } from '../../services/pricingService';
@@ -203,10 +203,22 @@ const Sales = () => {
         toast.error('No orders to export.', { id: toastId });
         return;
       }
+      const godownNameById = new Map(godowns.map(g => [g.godown_id, g.name]));
+      // Fallback for items with no godown yet: the godown(s) holding that product's stock.
+      const stockGodownsByProduct = new Map();
+      try {
+        (await getAllProductStock() || []).forEach(r => {
+          if (!(Number(r.current_stock) > 0)) return;
+          const n = godownNameById.get(r.godown_id);
+          if (!n) return;
+          if (!stockGodownsByProduct.has(r.product_id)) stockGodownsByProduct.set(r.product_id, new Set());
+          stockGodownsByProduct.get(r.product_id).add(n);
+        });
+      } catch { /* fallback only */ }
       // One row per order item, so item name / qty / rate / godown are visible.
       // Order-level Total Amount is shown only on the first row of each order.
       const rows = [
-        ['Order Date', 'Order No.', 'Customer', 'Type', 'Item Name', 'Quantity', 'Unit', 'Rate', 'Godown', 'Item Amount', 'Total Amount', 'Created'],
+        ['Order Date', 'Order No.', 'Customer', 'Item Name', 'Quantity', 'Unit', 'Rate', 'Godown', 'Item Amount', 'Total Amount', 'Created'],
       ];
       data.forEach(o => {
         const items = o.sales_order_items || [];
@@ -214,7 +226,6 @@ const Sales = () => {
           new Date(o.order_date).toLocaleDateString('en-IN'),
           o.order_number || '',
           o.customers?.name || '',
-          o.process_type === 'skip_delivered' ? 'Skip' : o.process_type === 'direct' ? 'Direct' : 'Process',
         ];
         const created = new Date(o.created_at).toLocaleDateString('en-IN');
         const total = Number(o.total_amount).toFixed(2);
@@ -223,6 +234,21 @@ const Sales = () => {
           return;
         }
         items.forEach((it, idx) => {
+          // Godown is usually chosen at dispatch planning, not on the item itself.
+          // Prefer where stock actually went out from (dispatch transactions),
+          // then the planned godown, then the item's own godown.
+          const actual = new Set();
+          const planned = new Set();
+          (it.dispatch_plans || []).forEach(pl => {
+            if (pl.dispatch_status === 'Cancelled') return;
+            (pl.dispatched_godown_ids || []).forEach(id => {
+              const n = godownNameById.get(id);
+              if (n) actual.add(n);
+            });
+            const pn = pl.godowns?.name || godownNameById.get(pl.godown_id);
+            if (pn) planned.add(pn);
+          });
+          const godownNames = actual.size ? actual : planned.size ? planned : new Set(it.godowns?.name ? [it.godowns.name] : (stockGodownsByProduct.get(it.product_id) || []));
           const qty = Number(it.quantity || 0);
           const rate = Number(it.unit_price || 0);
           rows.push([
@@ -231,7 +257,7 @@ const Sales = () => {
             qty,
             it.products?.unit || '',
             rate,
-            it.godowns?.name || '',
+            [...godownNames].join(', ') || '',
             Number((qty * rate).toFixed(2)),
             idx === 0 ? total : '',
             created,
