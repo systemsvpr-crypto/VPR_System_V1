@@ -162,7 +162,9 @@ const FactoryInModal = ({ isOpen, onClose, products, godowns, productStockMap = 
           txn_date: form.txn_date,
           txn_type: editingTransaction.txn_type,
           qty: newQty,
-          created_at: new Date().toISOString(),
+          created_at: form.txn_date === editingTransaction.txn_date
+            ? editingTransaction.created_at
+            : new Date().toISOString(),
         };
 
         const godownChanged = form.godown_id !== editingTransaction.godown_id;
