@@ -30,8 +30,8 @@ export const getEmptyPageAccess = () => ({
 
 /**
  * Normalizes a user's stored page_access and tab_access for editing.
- * Preserves existing tab selections and fills all tabs for granted pages
- * whose tab_access entry was previously undefined (legacy default).
+ * Preserves existing tab selections and fills default-enabled tabs for granted
+ * pages whose tab_access entry was previously undefined (legacy default).
  */
 export const normalizeUserAccess = (user) => {
   const pageAccess = Array.isArray(user?.page_access)
@@ -52,7 +52,7 @@ export const normalizeUserAccess = (user) => {
 
   Object.entries(PAGE_TABS).forEach(([pageId, tabs]) => {
     if (pageAccess.includes(pageId) && rawTabAccess[pageId] === undefined) {
-      tabAccess[pageId] = tabs.map((t) => t.id);
+      tabAccess[pageId] = tabs.filter((t) => !t.defaultDisabled).map((t) => t.id);
     }
   });
 
@@ -60,6 +60,33 @@ export const normalizeUserAccess = (user) => {
     page_access: pageAccess,
     tab_access: tabAccess,
   };
+};
+
+/**
+ * Strips tabs marked defaultDisabled (e.g. when demoting an Admin to USER).
+ */
+export const stripDefaultDisabledTabs = (tabAccess = {}) => {
+  const next = {};
+  Object.entries(tabAccess || {}).forEach(([pageId, tabs]) => {
+    if (!Array.isArray(tabs)) return;
+    const disabledSet = new Set(
+      (PAGE_TABS[pageId] || []).filter((t) => t.defaultDisabled).map((t) => t.id)
+    );
+    next[pageId] = tabs.filter((id) => !disabledSet.has(id));
+  });
+  return next;
+};
+
+/**
+ * Checks whether a user can access Product Transfer under Stock Management.
+ * Always enabled for Admin / Super Admin; for standard users requires explicit
+ * tab_access['stock-management'] grant.
+ */
+export const canAccessProductTransfer = (user) => {
+  if (!user) return false;
+  if (isAdminRole(user) || user.Admin === 'Yes') return true;
+  const stockTabs = user.tab_access?.['stock-management'];
+  return Array.isArray(stockTabs) && stockTabs.includes('product-transfer');
 };
 
 /**
@@ -84,7 +111,9 @@ export const togglePageInAccess = (access, pageId) => {
   }
 
   const pageTabs = PAGE_TABS[pageId];
-  const tabUpdate = pageTabs ? { [pageId]: pageTabs.map((t) => t.id) } : {};
+  const tabUpdate = pageTabs
+    ? { [pageId]: pageTabs.filter((t) => !t.defaultDisabled).map((t) => t.id) }
+    : {};
 
   return {
     page_access: [...currentPages, pageId],

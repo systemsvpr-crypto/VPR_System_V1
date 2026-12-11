@@ -640,10 +640,11 @@ const PageAccessManager = ({
                     const allTabsSelected =
                       hasTabs && pageTabs.every((t) => selectedTabs.includes(t.id));
                     const isExpanded = !!expandedPages[page.id];
+                    const hasRequiredTabs = hasTabs && pageTabs.some((t) => !t.defaultDisabled);
                     const hasMissingTabsWarning =
                       !isSelectedAdmin &&
                       isPageChecked &&
-                      hasTabs &&
+                      hasRequiredTabs &&
                       selectedTabs.length === 0;
 
                     // Group tabs by section if defined (e.g. Docs & Subscriptions)
@@ -702,7 +703,7 @@ const PageAccessManager = ({
                                 className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
                                   !isPageChecked
                                     ? 'bg-slate-100 text-slate-400'
-                                    : selectedTabs.length === 0
+                                    : selectedTabs.length === 0 && hasRequiredTabs
                                     ? 'bg-amber-50 text-amber-700 border border-amber-200'
                                     : allTabsSelected
                                     ? 'bg-emerald-50 text-emerald-700'

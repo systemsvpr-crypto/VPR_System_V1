@@ -16,9 +16,11 @@ import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, ModalTitle, M
 import { USER_ROLES, GENDERS, PAGES, DEFAULT_USER_PAGES, PAGE_TABS } from '../../../constants';
 import { canEditOrDelete } from '../../../lib/permissions';
 import {
+  isAdminRole,
   getFullPageAccess,
   getEmptyPageAccess,
   normalizeUserAccess,
+  stripDefaultDisabledTabs,
   togglePageInAccess,
   toggleTabInAccess,
   setAllTabsForPage,
@@ -48,7 +50,9 @@ const UserModal = ({ isOpen, onClose, editingUser, users, onSuccess }) => {
 
   useEffect(() => {
     if (isOpen && editingUser) {
-      const normalizedAccess = normalizeUserAccess(editingUser);
+      const normalizedAccess = isAdminRole(editingUser)
+        ? getFullPageAccess()
+        : normalizeUserAccess(editingUser);
 
       setFormData({
         ...DEFAULT_FORM_DATA, ...editingUser,
@@ -93,11 +97,12 @@ const UserModal = ({ isOpen, onClose, editingUser, users, onSuccess }) => {
     if (['phone_number', 'user_id', 'username'].includes(name)) newValue = validateField(name, value);
     setFormData(prev => {
       const newState = { ...prev, [name]: newValue };
-      if (name === 'role' && USER_ROLES.slice(0, -1).some(r => r.toLowerCase() === newValue?.toLowerCase())) {
-        newState.page_access = PAGES.map(p => p.id);
-        newState.tab_access = Object.fromEntries(
-          Object.entries(PAGE_TABS).map(([pageId, tabs]) => [pageId, tabs.map(t => t.id)])
-        );
+      if (name === 'role') {
+        if (isAdminRole(newValue)) {
+          Object.assign(newState, getFullPageAccess());
+        } else if (isAdminRole(prev.role)) {
+          newState.tab_access = stripDefaultDisabledTabs(prev.tab_access);
+        }
       }
       return newState;
     });

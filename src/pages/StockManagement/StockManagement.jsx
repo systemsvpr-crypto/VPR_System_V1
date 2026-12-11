@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { Factory, ArrowLeftRight, Truck, Package, Warehouse, Download, PackagePlus, Search, X, CalendarClock } from 'lucide-react';
+import { Factory, ArrowLeftRight, Truck, Warehouse, Download, PackagePlus, Search, X, CalendarClock } from 'lucide-react';
 import FormatMenu from '@/components/FormatMenu';
 import { downloadTable } from '@/lib/spreadsheetIO';
 import toast from 'react-hot-toast';
@@ -31,6 +31,7 @@ import BulkDateShiftModal from './components/BulkDateShiftModal';
 import DeleteConfirmModal from './components/DeleteConfirmModal';
 import { TransactionFilters, TransactionTable } from './components/TransactionTable';
 import { canEditOrDelete } from '@/lib/permissions';
+import { canAccessProductTransfer } from '@/lib/pageAccess';
 
 // Stock-in types (everything else takes stock out) — for the Balance column.
 const BALANCE_IN_TYPES = ['OPEN_STOCK', 'IN_FACTORY', 'PRODUCTION_IN', 'TRANSFER_IN', 'ADJUSTMENT_IN', 'PURCHASE_IN', 'PURCHASE_IN(TPT)'];
@@ -39,7 +40,6 @@ const ACTIONS = [
   { id: 'factory-in', label: 'Godown in', icon: Factory, color: 'bg-blue-50 text-blue-600 border-blue-200' },
   { id: 'production', label: 'Production', icon: PackagePlus, color: 'bg-indigo-50 text-indigo-600 border-indigo-200' },
   { id: 'transfer', label: 'Transfer Stock', icon: ArrowLeftRight, color: 'bg-amber-50 text-amber-600 border-amber-200' },
-  { id: 'product-transfer', label: 'Product Transfer', icon: Package, color: 'bg-emerald-50 text-emerald-600 border-emerald-200' },
   { id: 'dispatch', label: 'Dispatch Out', icon: Truck, color: 'bg-rose-50 text-rose-600 border-rose-200' },
 ];
 
@@ -261,6 +261,7 @@ const StockManagement = () => {
   };
 
   const userCanEdit = canEditOrDelete(user);
+  const canProductTransfer = canAccessProductTransfer(user);
   const selectedTransactions = useMemo(() => Object.values(selectedTxnsMap), [selectedTxnsMap]);
   const selectedIds = useMemo(() => new Set(Object.keys(selectedTxnsMap)), [selectedTxnsMap]);
 
@@ -347,7 +348,7 @@ const StockManagement = () => {
     <div className="flex flex-col gap-6 shrink-0 pb-2">
 
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4 shrink-0">
+      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 shrink-0">
         {ACTIONS.map(action => (
           <button key={action.id} onClick={() => setActiveModal(activeModal === action.id ? null : action.id)}
             className={`flex items-center gap-3 p-4 rounded-xl border-2 transition-all ${
@@ -457,8 +458,9 @@ const StockManagement = () => {
         products={products} godowns={godowns} productStockMap={productStockMap} user={user} onSuccess={handleSuccess}
         onImportProducts={(product) => setProducts(prev => [...prev, product])}
         editingTransaction={editingTransaction?.txn_type === 'PRODUCTION_IN' ? editingTransaction : null} />
-      <TransferModal isOpen={activeModal === 'transfer' || activeModal === 'product-transfer'} onClose={handleCloseModal}
-        initialMode={activeModal === 'product-transfer' ? 'product' : 'godown'}
+      <TransferModal isOpen={activeModal === 'transfer'} onClose={handleCloseModal}
+        initialMode="godown"
+        canProductTransfer={canProductTransfer}
         products={products} godowns={godowns} productStockMap={productStockMap} user={user} onSuccess={handleSuccess}
         editingTransaction={editingTransaction?.pair_id ? editingTransaction : null} />
       <DispatchModal isOpen={activeModal === 'dispatch'} onClose={handleCloseModal}

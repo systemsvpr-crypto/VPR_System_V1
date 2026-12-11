@@ -174,7 +174,7 @@ const Settings = () => {
             </div>
           ) : (
             <DataTable
-              headers={['User Details', 'Role & Designation', 'Status', { label: 'Actions', className: 'text-center' }]}
+              headers={['User Details', 'Role & Designation', 'Department', 'Password', 'Status', { label: 'Actions', className: 'text-center' }]}
               data={users}
               renderRow={(user) => (
                 <UserRow
@@ -193,7 +193,7 @@ const Settings = () => {
                   onManageAccess={() => handleManageUserAccess(user)}
                 />
               )}
-              minWidth="800px"
+              minWidth="950px"
               currentPage={currentPage}
               totalPages={totalPages}
               itemsPerPage={itemsPerPage}

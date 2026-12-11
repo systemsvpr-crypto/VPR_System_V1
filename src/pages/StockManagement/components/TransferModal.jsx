@@ -15,6 +15,7 @@ import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, ModalTitle, M
 import ImpactPreview from './ImpactPreview';
 import { sanitizeQtyInput, formatQty } from '@/lib/qty';
 import { getProductGrouping } from '@/lib/productGrouping';
+import { canAccessProductTransfer } from '@/lib/pageAccess';
 
 const EMPTY_FORM = () => ({
   product_id: '',
@@ -31,8 +32,9 @@ const EMPTY_FORM = () => ({
 // - 'product': move stock from one product to another (same or different godown).
 // Editing an existing transfer keeps the single-pair form (supporting both
 // same-product godown transfers and cross-product transfers) with Impact Preview.
-const TransferModal = ({ isOpen, onClose, products, godowns, productStockMap = {}, user, onSuccess, editingTransaction, initialMode = 'godown' }) => {
-  const [transferMode, setTransferMode] = useState(initialMode);
+const TransferModal = ({ isOpen, onClose, products, godowns, productStockMap = {}, user, onSuccess, editingTransaction, initialMode = 'godown', canProductTransfer }) => {
+  const allowProductTransfer = canProductTransfer ?? canAccessProductTransfer(user);
+  const [transferMode, setTransferMode] = useState(allowProductTransfer ? initialMode : 'godown');
   const [form, setForm] = useState(EMPTY_FORM);
   const [submitting, setSubmitting] = useState(false);
   const [stockBalance, setStockBalance] = useState(null);
@@ -50,8 +52,8 @@ const TransferModal = ({ isOpen, onClose, products, godowns, productStockMap = {
   const [errors, setErrors] = useState({ rowErrors: {} });
 
   const isEditing = !!editingTransaction;
-  const isProductMode = !isEditing && transferMode === 'product';
-  const useGroupingPicker = !isEditing && transferMode === 'godown';
+  const isProductMode = !isEditing && allowProductTransfer && transferMode === 'product';
+  const useGroupingPicker = !isEditing && (!allowProductTransfer || transferMode === 'godown');
   const isCrossProductEdit = isEditing && Boolean(form.from_product_id && form.to_product_id && form.from_product_id !== form.to_product_id);
   const sourceProductId = isEditing ? (form.from_product_id || form.product_id) : (isProductMode ? form.from_product_id : form.product_id);
 
@@ -86,7 +88,7 @@ const TransferModal = ({ isOpen, onClose, products, godowns, productStockMap = {
   useEffect(() => {
     setErrors({ rowErrors: {} });
     if (isOpen) {
-      setTransferMode(initialMode);
+      setTransferMode(allowProductTransfer ? initialMode : 'godown');
     } else {
       setTransferMode('godown');
       setForm(EMPTY_FORM());
@@ -99,7 +101,7 @@ const TransferModal = ({ isOpen, onClose, products, godowns, productStockMap = {
       setImpactData(null);
       setImpactStatus('idle');
     }
-  }, [isOpen, initialMode]);
+  }, [isOpen, initialMode, allowProductTransfer]);
 
   useEffect(() => {
     if (!groupPickerOpen) setGroupSearch('');
@@ -437,6 +439,10 @@ const TransferModal = ({ isOpen, onClose, products, godowns, productStockMap = {
   };
 
   const handleProductTransferSave = async () => {
+    if (!allowProductTransfer) {
+      toast.error('Permission denied. You do not have access to Product Transfer.');
+      return;
+    }
     const nextErrors = { rowErrors: {} };
     if (!form.txn_date) nextErrors.txn_date = 'Select a date.';
     if (!form.from_product_id) nextErrors.from_product_id = 'Select a source product.';
@@ -601,7 +607,7 @@ const TransferModal = ({ isOpen, onClose, products, godowns, productStockMap = {
         </ModalHeader>
         <form onSubmit={isEditing ? handleSubmit : (e) => e.preventDefault()} noValidate className="flex flex-col flex-1 min-h-0 overflow-hidden">
           <ModalBody>
-            {!isEditing && (
+            {!isEditing && allowProductTransfer && (
               <div className="inline-flex p-1 rounded-xl bg-slate-100 border border-slate-200 mb-4">
                 <button
                   type="button"

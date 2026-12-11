@@ -28,6 +28,9 @@ export const PAGE_TABS = {
     { id: 'vendor', label: 'Vendor Dashboard' },
     { id: 'sales', label: 'Sales Dashboard' },
   ],
+  'stock-management': [
+    { id: 'product-transfer', label: 'Product Transfer', defaultDisabled: true },
+  ],
   master: [
     { id: 'products', label: 'Products' },
     { id: 'godowns', label: 'Godowns' },

@@ -1,4 +1,5 @@
-import { Edit2, Users, Eye, ShieldCheck } from 'lucide-react';
+import { useState } from 'react';
+import { Edit2, Users, Eye, EyeOff, ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import useAuthStore from '../../../store/authStore';
 import { canEditOrDelete } from '../../../lib/permissions';
@@ -8,7 +9,7 @@ const HeaderCell = ({ children, align = "left" }) => (
 );
 
 const EmptyRow = ({ message }) => (
-  <tr><td colSpan="4" className="px-4 py-16 text-center">
+  <tr><td colSpan="6" className="px-4 py-16 text-center">
     <div className="flex flex-col items-center gap-2">
       <div className="w-12 h-12 rounded-xl bg-slate-50 flex items-center justify-center border border-slate-100">
         <Users size={24} className="text-slate-300" />
@@ -18,9 +19,41 @@ const EmptyRow = ({ message }) => (
   </td></tr>
 );
 
+const PasswordValue = ({ password }) => {
+  const [visible, setVisible] = useState(false);
+
+  if (!password) {
+    return <span className="text-xs text-slate-400">-</span>;
+  }
+
+  return (
+    <div className="inline-flex items-center justify-center gap-1.5">
+      <span
+        className={`text-xs font-mono px-2 py-0.5 rounded border whitespace-nowrap ${
+          visible
+            ? 'text-slate-800 bg-slate-50 border-slate-200 select-all'
+            : 'text-slate-400 bg-slate-50/70 border-slate-200/70 tracking-widest select-none'
+        }`}
+      >
+        {visible ? password : '••••••••'}
+      </span>
+      <button
+        type="button"
+        onClick={() => setVisible((prev) => !prev)}
+        className="p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded transition-colors"
+        title={visible ? 'Hide password' : 'Show password'}
+        aria-label={visible ? 'Hide password' : 'Show password'}
+      >
+        {visible ? <EyeOff size={14} /> : <Eye size={14} />}
+      </button>
+    </div>
+  );
+};
+
 const UserRow = ({ user, onEdit, onView, onManageAccess }) => {
   const { user: currentUser } = useAuthStore();
   const canModify = canEditOrDelete(currentUser);
+  const userPassword = user.password_hash ?? user.password ?? '';
 
   return (
     <tr className="hover:bg-slate-50/80 transition-colors group">
@@ -42,8 +75,20 @@ const UserRow = ({ user, onEdit, onView, onManageAccess }) => {
           <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] uppercase font-semibold bg-blue-50 text-blue-700 border border-blue-100">
             {user.role || '-'}
           </span>
-          <span className="text-xs text-slate-500 font-medium whitespace-nowrap">{[user.designation, user.department].filter(Boolean).join(' · ') || '-'}</span>
+          <span className="text-xs text-slate-500 font-medium whitespace-nowrap">{user.designation || '-'}</span>
         </div>
+      </td>
+      <td className="px-4 py-3 text-center">
+        {user.department ? (
+          <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200 whitespace-nowrap">
+            {user.department}
+          </span>
+        ) : (
+          <span className="text-xs text-slate-400">-</span>
+        )}
+      </td>
+      <td className="px-4 py-3 text-center">
+        <PasswordValue password={userPassword} />
       </td>
       <td className="px-4 py-3 text-center">
         <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold tracking-wide ${user.is_active ? 'bg-emerald-50 text-emerald-700 border border-emerald-100' : 'bg-red-50 text-red-700 border border-red-100'}`}>
@@ -78,24 +123,37 @@ const UserRow = ({ user, onEdit, onView, onManageAccess }) => {
 const MobileUserCard = ({ user, onEdit, onManageAccess }) => {
   const { user: currentUser } = useAuthStore();
   const canModify = canEditOrDelete(currentUser);
+  const userPassword = user.password_hash ?? user.password ?? '';
 
   return (
-    <div className="bg-white p-4 rounded-xl border border-slate-200 flex items-start justify-between">
-      <div className="flex items-center gap-3">
+    <div className="bg-white p-4 rounded-xl border border-slate-200 flex items-start justify-between gap-3">
+      <div className="flex items-start gap-3 min-w-0">
         <div className="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 font-bold text-sm border border-slate-200 overflow-hidden shrink-0">
           {user.profile_picture ? (
             <img src={user.profile_picture} alt={user.full_name} className="w-full h-full object-cover" />
           ) : user.full_name?.charAt(0).toUpperCase()}
         </div>
-        <div>
-          <h3 className="font-semibold text-slate-900 text-sm">{user.full_name}</h3>
-          {user.email && <div className="text-xs text-slate-500">{user.email}</div>}
-          <div className="flex items-center gap-2 mt-1">
+        <div className="min-w-0">
+          <h3 className="font-semibold text-slate-900 text-sm truncate">{user.full_name}</h3>
+          {user.email && <div className="text-xs text-slate-500 truncate">{user.email}</div>}
+          <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
             <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] uppercase font-semibold bg-blue-50 text-blue-700 border border-blue-100">{user.role}</span>
+            {user.designation && (
+              <span className="text-[11px] text-slate-500 font-medium">{user.designation}</span>
+            )}
+            {user.department && (
+              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-700 border border-slate-200">
+                {user.department}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5 mt-2">
+            <span className="text-[11px] text-slate-400 font-medium">Password:</span>
+            <PasswordValue password={userPassword} />
           </div>
         </div>
       </div>
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1 shrink-0">
         {onManageAccess && (
           <Button variant="ghost" size="icon" type="button" onClick={onManageAccess}
             className="text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-full transition-colors" title="Manage Page Access">

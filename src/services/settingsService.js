@@ -14,6 +14,7 @@ export const fetchUsersPage = async ({ page = 1, pageSize = 10, search = '' } = 
         `full_name.ilike.%${safeSearch}%`,
         `email.ilike.%${safeSearch}%`,
         `designation.ilike.%${safeSearch}%`,
+        `department.ilike.%${safeSearch}%`,
         `username.ilike.%${safeSearch}%`,
       ];
       if (UUID_REGEX.test(safeSearch)) {
