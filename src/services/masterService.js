@@ -1,6 +1,6 @@
 import { supabase, fetchAllRows, fetchAllRowsInChunks, fetchAllRowsWithCount, fetchRangeRowsWithCount } from '../supabase';
 import { hasValidQtyPrecision } from '../lib/qty';
-import { normalizeGroupKey } from '../lib/productGrouping';
+import { normalizeGroupKey, isPpBrand, buildProductGroupName } from '../lib/productGrouping';
 
 // Only these godowns read/write product assignments via public.godown_products;
 // all other godowns keep using the legacy products.godown_id column.
@@ -344,23 +344,27 @@ const getAllProductKeys = async () => {
 
 // Just the Brand Name + Category half of productMatchKey — what actually
 // decides which product_groups row a product belongs to (Product Type/Mux
-// don't factor into grouping).
+// don't factor into grouping). Normalized case- and whitespace-insensitively
+// to stay aligned with normalizeGroupKey.
 const groupKey = (brandName, category) =>
-  [brandName, category].map(v => (v || '').trim().toLowerCase()).join('|');
+  isPpBrand(brandName)
+    ? 'pp'
+    : [brandName, category].map(v => normalizeGroupKey(v)).join('|');
 
 // Brand Name / Category, spelling-locked to whichever casing was stored
 // first: if any existing product already has this value (case-insensitively
-// — "Aa" matches an existing "AA"), reuse that exact casing instead of
-// letting a new product introduce its own spelling variant of the same
-// brand/category. `field` is 'brand_name' or 'category'; `excludeId` leaves
-// out the product currently being edited, so fixing that product's own
-// casing (e.g. a typo) isn't immediately reverted by matching its own
-// pre-edit value.
+// & whitespace-insensitively — "Aa" or "200G" matches an existing "AA" or
+// "200 g"), reuse that exact spelling instead of letting a new product
+// introduce its own casing/spacing variant of the same brand/category.
+// `field` is 'brand_name' or 'category'; `excludeId` leaves out the product
+// currently being edited, so fixing that product's own casing (e.g. a typo)
+// isn't immediately reverted by matching its own pre-edit value.
 const resolveExistingCasing = (value, field, allProducts, excludeId) => {
   const trimmed = (value || '').trim();
-  if (!trimmed) return trimmed;
+  const normalized = normalizeGroupKey(trimmed);
+  if (!normalized) return trimmed;
   const matches = allProducts
-    .filter(p => p.product_id !== excludeId && (p[field] || '').trim().toLowerCase() === trimmed.toLowerCase())
+    .filter(p => p.product_id !== excludeId && normalizeGroupKey(p[field]) === normalized)
     .sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
   return matches.length > 0 ? matches[0][field].trim() : trimmed;
 };
@@ -381,15 +385,12 @@ export { normalizeGroupKey };
 const PG_UNIQUE_VIOLATION = '23505';
 
 const resolveProductGroupId = async (brand_name, category) => {
-  const brand = (brand_name || '').trim();
-  const cat = (category || '').trim();
-  const candidateGroupName = `${brand}${cat}`;
+  const candidateGroupName = buildProductGroupName(brand_name, category);
   if (!candidateGroupName) return null;
 
-  const { data: groups, error: fetchErr } = await supabase
+  const groups = await fetchAllRows(() => supabase
     .from('product_groups')
-    .select('group_id, group_name');
-  if (fetchErr) throw fetchErr;
+    .select('group_id, group_name'));
 
   const existing = (groups || []).find(g =>
     normalizeGroupKey(g.group_name) === normalizeGroupKey(candidateGroupName)

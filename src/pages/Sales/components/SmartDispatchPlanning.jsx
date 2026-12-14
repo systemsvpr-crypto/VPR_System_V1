@@ -11,9 +11,11 @@ import { getAllProductStock } from '../../../services/masterService';
 import { getInTransitAawakDeliveries, getPendingDeliveryItemsForPlanning, getPackagingSize } from '../../../services/purchaseService';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
+import { DatePicker } from '@/components/ui/date-picker';
 import { sanitizeQtyInput, roundQty, formatQty } from '@/lib/qty';
 import { useConfirm } from '@/hooks/useConfirm';
 import DispatchSlipModal from './DispatchSlipModal';
+import SmartDispatchModal from './SmartDispatchModal';
 import FormatMenu from '@/components/FormatMenu';
 import { downloadTable } from '@/lib/spreadsheetIO';
 
@@ -572,7 +574,7 @@ const HeaderRow = ({ cols, labels }) => (
 /* ──────────────────────────────────────────────────────────
    Main component
 ────────────────────────────────────────────────────────── */
-const SmartDispatchPlanning = ({ godowns }) => {
+const SmartDispatchPlanning = ({ godowns, user, onDispatched }) => {
   const confirm = useConfirm();
   const [rawItems, setRawItems] = useState([]);
   const [stockRows, setStockRows] = useState([]);
@@ -590,6 +592,10 @@ const SmartDispatchPlanning = ({ godowns }) => {
   const [expanded, setExpanded] = useState(new Set());
   const [noStockExpanded, setNoStockExpanded] = useState(true);
   const [showSlipModal, setShowSlipModal] = useState(false);
+  const [selected, setSelected] = useState(() => new Set()); // order item ids ticked for dispatch
+  const [showDispatchModal, setShowDispatchModal] = useState(false);
+  // Default dispatch date for the Dispatch popup and the printed slips (each row can still be changed there).
+  const [dispatchDate, setDispatchDate] = useState(() => format(new Date(), 'yyyy-MM-dd'));
 
   const [overrides, setOverrides] = useState(() => readStore(OVERRIDES_KEY));
   const [partyTypes, setPartyTypes] = useState(() => readStore(PARTY_TYPES_KEY));
@@ -745,6 +751,8 @@ const SmartDispatchPlanning = ({ godowns }) => {
   }, [locations, activeLocation]);
 
   useEffect(() => { setExpanded(new Set()); setItemFilter(''); }, [activeLocation, viewMode]);
+  // Godown allocations differ per location tab, so a selection only holds for the tab it was made on.
+  useEffect(() => { setSelected(new Set()); }, [activeLocation]);
 
   const isAllMode = activeLocation === ALL_LOCATIONS;
   const activeLocationName = isAllMode
@@ -852,6 +860,36 @@ const SmartDispatchPlanning = ({ godowns }) => {
 
   const resetLine = (itemId) => setOverrides(prev => { const { [itemId]: _, ...rest } = prev; return rest; });
 
+  /* ── dispatch selection ── */
+  const toggleSelect = (itemId) => setSelected(prev => {
+    const next = new Set(prev);
+    next.has(itemId) ? next.delete(itemId) : next.add(itemId);
+    return next;
+  });
+  // Ticks / unticks every line of a party or item at once.
+  const toggleSelectMany = (itemIds) => setSelected(prev => {
+    const next = new Set(prev);
+    const allOn = itemIds.length > 0 && itemIds.every(id => next.has(id));
+    itemIds.forEach(id => (allOn ? next.delete(id) : next.add(id)));
+    return next;
+  });
+  const selectedLines = useMemo(
+    () => plan.allocated.filter(l => selected.has(l.itemId)),
+    [plan, selected],
+  );
+  const openDispatch = () => {
+    if (selectedLines.length === 0) { toast.error('Tick the order lines you want to dispatch.'); return; }
+    setShowDispatchModal(true);
+  };
+  const handleDispatched = (itemIds) => {
+    const done = new Set(itemIds);
+    setSelected(prev => new Set([...prev].filter(id => !done.has(id))));
+    // Those lines' pending qty has changed — drop their manual edits.
+    setOverrides(prev => Object.fromEntries(Object.entries(prev).filter(([id]) => !done.has(Number(id)) && !done.has(id))));
+    loadData(true);
+    onDispatched?.();
+  };
+
   const resetLocation = async () => {
     const targetLines = isAllMode ? pendingLines : pendingLines.filter(l => lineAtLocation(l, activeLocation));
     const ids = new Set(targetLines.map(l => l.itemId));
@@ -876,7 +914,7 @@ const SmartDispatchPlanning = ({ godowns }) => {
   const stamp = () => new Date().toISOString().slice(0, 10);
   const allModeSlips = useMemo(() => {
     if (!isAllMode) return null;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = dispatchDate;
     const byPartyGodown = new Map();
     (plan.inStockParties || []).forEach(p => {
       p.lines.forEach(l => {
@@ -913,7 +951,7 @@ const SmartDispatchPlanning = ({ godowns }) => {
       totalItems: s.items.length,
       totalQty: roundQty(s.items.reduce((sum, it) => sum + Number(it.quantity || 0), 0)),
     }));
-  }, [isAllMode, plan]);
+  }, [isAllMode, plan, dispatchDate]);
 
   const handlePrintSlips = () => {
     if (!plan || plan.totals?.suggested <= 0) {
@@ -973,7 +1011,12 @@ const SmartDispatchPlanning = ({ godowns }) => {
           <div key={l.itemId} className={`px-3 py-2.5 ${l.manual ? 'bg-violet-50/50' : ''}`}>
             <div className={`grid grid-cols-2 gap-x-3 gap-y-2 ${LINE_COLS} md:items-center`}>
               <div className="min-w-0 col-span-2 md:col-span-1">
-                <div className="text-xs font-semibold text-slate-800 break-words">{showParty ? l.partyName : l.productName}</div>
+                <label className="flex items-start gap-2 cursor-pointer">
+                  <input type="checkbox" checked={selected.has(l.itemId)} onChange={() => toggleSelect(l.itemId)}
+                    title="Select for dispatch"
+                    className="w-4 h-4 mt-px rounded border-slate-300 text-primary focus:ring-primary cursor-pointer shrink-0" />
+                  <span className="text-xs font-semibold text-slate-800 break-words">{showParty ? l.partyName : l.productName}</span>
+                </label>
                 {isAllMode && l.godownAllocations?.length > 0 && (
                   <div className="flex flex-wrap gap-1 mt-1">
                     {l.godownAllocations.map(g => (
@@ -1285,6 +1328,26 @@ const SmartDispatchPlanning = ({ godowns }) => {
             <Printer size={14} />
             <span>Print Slips</span>
           </Button>
+          <div className="flex items-center gap-1.5 col-span-2 sm:col-span-1" title="Dispatch date — used in the Dispatch popup and on printed slips">
+            <span className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">Dispatch Date</span>
+            <DatePicker
+              value={dispatchDate}
+              onChange={(e) => setDispatchDate(e.target.value || format(new Date(), 'yyyy-MM-dd'))}
+              name="smart_dispatch_date"
+              placeholder="Dispatch date"
+              className="h-9 w-36 text-xs bg-white"
+            />
+          </div>
+          <Button
+            size="sm"
+            onClick={openDispatch}
+            disabled={selectedLines.length === 0}
+            className="h-9 gap-1.5 px-3.5 text-xs font-medium bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs"
+            title="Dispatch the ticked lines now — pick godown, date and qty, stock goes out"
+          >
+            <Truck size={14} />
+            <span>Dispatch{selectedLines.length > 0 ? ` (${selectedLines.length})` : ''}</span>
+          </Button>
         </div>
       </div>
       {lastUpdated && (
@@ -1326,6 +1389,17 @@ const SmartDispatchPlanning = ({ godowns }) => {
                     <div onClick={() => toggleExpand(key)}
                       className={`cursor-pointer px-4 py-3 hover:bg-slate-50 flex flex-col gap-3 md:grid ${PARTY_COLS} md:gap-3 md:items-center`}>
                       <div className="flex items-center gap-2.5 min-w-0">
+                        {(() => {
+                          const ids = p.lines.filter(lineMatches).map(l => l.itemId);
+                          return (
+                            <input type="checkbox"
+                              checked={ids.length > 0 && ids.every(id => selected.has(id))}
+                              onClick={e => e.stopPropagation()}
+                              onChange={() => toggleSelectMany(ids)}
+                              title="Select all lines of this party for dispatch"
+                              className="w-4 h-4 rounded border-slate-300 text-primary focus:ring-primary cursor-pointer shrink-0" />
+                          );
+                        })()}
                         <PartyAvatar name={p.partyName} />
                         <div className="min-w-0 flex-1">
                           <div className="text-sm font-semibold text-slate-800 break-words flex items-center gap-1.5 flex-wrap">
@@ -1375,6 +1449,12 @@ const SmartDispatchPlanning = ({ godowns }) => {
                     <div onClick={() => toggleExpand(key)}
                       className={`cursor-pointer px-4 py-3 hover:bg-slate-50 flex flex-col gap-3 md:grid ${ITEM_COLS} md:gap-3 md:items-center`}>
                       <div className="flex items-center gap-2.5 min-w-0">
+                        <input type="checkbox"
+                          checked={lines.length > 0 && lines.every(l => selected.has(l.itemId))}
+                          onClick={e => e.stopPropagation()}
+                          onChange={() => toggleSelectMany(lines.map(l => l.itemId))}
+                          title="Select all orders of this item for dispatch"
+                          className="w-4 h-4 rounded border-slate-300 text-primary focus:ring-primary cursor-pointer shrink-0" />
                         <span className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0"><Package size={16} /></span>
                         <div className="min-w-0 flex-1">
                           <div className="text-sm font-semibold text-slate-800 break-words flex items-center gap-1.5 flex-wrap">
@@ -1616,7 +1696,19 @@ const SmartDispatchPlanning = ({ godowns }) => {
         slips={isAllMode ? allModeSlips : null}
         parties={isAllMode ? null : (plan?.inStockParties || [])}
         locationName={activeLocationName}
-        dispatchDate={new Date().toISOString().slice(0, 10)}
+        dispatchDate={dispatchDate}
+      />
+
+      <SmartDispatchModal
+        isOpen={showDispatchModal}
+        onClose={() => setShowDispatchModal(false)}
+        lines={selectedLines}
+        locations={locations}
+        stockMap={stockMap}
+        defaultGodownId={isAllMode ? '' : activeLocation}
+        defaultDispatchDate={dispatchDate}
+        user={user}
+        onDispatched={handleDispatched}
       />
     </div>
   );

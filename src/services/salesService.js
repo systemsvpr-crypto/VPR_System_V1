@@ -1,4 +1,4 @@
-import { supabase, fetchAllRows, fetchAllRowsInChunks, fetchAllRowsWithCount, fetchRangeRowsWithCount } from '../supabase';
+import { supabase, fetchAllRows, fetchAllRowsInChunks, fetchAllRowsWithCount, fetchRangeRowsWithCount, runLimited } from '../supabase';
 import { voidTransaction as stockVoidTransaction } from './stockService';
 import { sendOrderConfirmationWhatsapp, sendDispatchConfirmationWhatsapp } from './whatsappService';
 import { getPackagingSize } from './purchaseService';
@@ -233,12 +233,27 @@ export const getOrdersPage = async ({
   const safeSearch = (search || '').trim().replace(/[,()]/g, ' ').trim();
 
   let matchingCustomerIds = [];
+  let matchingProductOrderIds = [];
   if (safeSearch) {
     const custRows = await fetchAllRows(() => supabase
       .from('customers')
       .select('customer_id')
-      .ilike('name', `%${safeSearch}%`));
+      .or(`name.ilike.%${safeSearch}%,phone_number.ilike.%${safeSearch}%,location.ilike.%${safeSearch}%`));
     matchingCustomerIds = custRows.map((c) => c.customer_id).filter(Boolean);
+
+    // Product-name search: find matching products, then the orders containing them
+    const prodRows = await fetchAllRows(() => supabase
+      .from('products')
+      .select('product_id')
+      .ilike('name', `%${safeSearch}%`));
+    const prodIds = prodRows.map((p) => p.product_id).filter(Boolean);
+    if (prodIds.length > 0) {
+      const itemRows = await fetchAllRowsInChunks(prodIds, (chunk) => supabase
+        .from('sales_order_items')
+        .select('order_id')
+        .in('product_id', chunk));
+      matchingProductOrderIds = [...new Set(itemRows.map((r) => r.order_id).filter(Boolean))];
+    }
   }
 
   let allowedOrderIds = null;
@@ -257,8 +272,10 @@ export const getOrdersPage = async ({
     let q = supabase
       .from('sales_orders')
       .select(`*, process_type, customers:customer_id(name),
-        sales_order_items(*, products:product_id(name, unit, mux), godowns:godown_id(name),
+        sales_order_items!inner(*, products:product_id!inner(name, unit, mux), godowns:godown_id(name),
           dispatch_plans(*, godowns:godown_id(name), transactions(qty, is_void, godown_id)))`, { count: 'exact' })
+      // Items of deleted products (and orders left with none) are not shown on Sales.
+      .eq('sales_order_items.products.is_deleted', false)
       .order('created_at', { ascending: false });
 
     if (typeFilter) {
@@ -270,6 +287,9 @@ export const getOrdersPage = async ({
       const orParts = [`order_number.ilike.%${safeSearch}%`];
       if (matchingCustomerIds.length > 0 && matchingCustomerIds.length <= 100) {
         orParts.push(`customer_id.in.(${matchingCustomerIds.join(',')})`);
+      }
+      if (matchingProductOrderIds.length > 0 && matchingProductOrderIds.length <= 100) {
+        orParts.push(`order_id.in.(${matchingProductOrderIds.join(',')})`);
       }
       q = q.or(orParts.join(','));
     }
@@ -323,8 +343,9 @@ export const getAllOrders = async () => {
   const orders = await fetchAllRows(() => supabase
     .from('sales_orders')
     .select(`*, process_type, customers:customer_id(name),
-      sales_order_items(*, products:product_id(name, unit, mux), godowns:godown_id(name),
+      sales_order_items!inner(*, products:product_id!inner(name, unit, mux), godowns:godown_id(name),
         dispatch_plans(*, godowns:godown_id(name), transactions(qty, is_void, godown_id)))`)
+    .eq('sales_order_items.products.is_deleted', false)
     .order('created_at', { ascending: false }));
   if (!orders || orders.length === 0) return [];
 
@@ -649,16 +670,31 @@ export const updateOrder = async (order_id, { order_date, order_number, customer
 // bounded chunks and merge the results so the id list handed to any single
 // request always stays well under that limit.
 const IN_CHUNK_SIZE = 150;
+// The chunks are requested in parallel (a few at a time), not one by one.
 const fetchInChunks = async (ids, chunkFn) => {
-  const results = [];
+  const tasks = [];
   for (let i = 0; i < ids.length; i += IN_CHUNK_SIZE) {
-    const { data, error } = await chunkFn(ids.slice(i, i + IN_CHUNK_SIZE));
-    if (error) throw error;
-    if (data) results.push(...data);
+    const chunk = ids.slice(i, i + IN_CHUNK_SIZE);
+    tasks.push(async () => {
+      const { data, error } = await chunkFn(chunk);
+      if (error) throw error;
+      return data || [];
+    });
   }
-  return results;
+  return (await runLimited(tasks)).flat();
 };
 
+// A plan's live (non-void) transactions, embedded in the same request, summed
+// into already_dispatched — the embed key itself is dropped so callers get the
+// same plan shape as before.
+const withAlreadyDispatched = ({ transactions: txns, ...plan }) => ({
+  ...plan,
+  already_dispatched: (txns || []).reduce((sum, t) => sum + Number(t.qty), 0),
+});
+
+// One request (paged in parallel) instead of three dependent rounds
+// (items -> their dispatch plans -> those plans' transactions): the plans and
+// their transactions come embedded in each order item.
 export const getAllOrderItemsForDispatch = async () => {
   const items = await fetchAllRows(() => supabase
     .from('sales_order_items')
@@ -668,89 +704,52 @@ export const getAllOrderItemsForDispatch = async () => {
         order_id, order_number, order_date, customer_id, process_type,
         customers:customer_id(customer_id, name)
       ),
-      products:product_id(name, unit, mux),
-      godowns:godown_id(name)
+      products:product_id!inner(name, unit, mux),
+      godowns:godown_id(name),
+      dispatch_plans(*, transactions(qty))
     `)
+    // Deleted products are left out of dispatch / production planning.
+    .eq('products.is_deleted', false)
+    .eq('dispatch_plans.transactions.is_void', false)
     .order('created_at', { ascending: false }));
   if (!items || items.length === 0) return [];
 
-  const ids = items.map(i => i.item_id);
-  const plans = await fetchInChunks(ids, (chunk) =>
-    supabase.from('dispatch_plans').select('*').in('order_item_id', chunk)
-  );
-
-  const planIds = plans.map(p => p.plan_id).filter(Boolean);
-  const dispatchedMap = {};
-  if (planIds.length > 0) {
-    const txns = await fetchInChunks(planIds, (chunk) =>
-      supabase.from('transactions').select('dispatch_plan_id, qty').in('dispatch_plan_id', chunk).eq('is_void', false)
-    );
-    txns.forEach(t => {
-      dispatchedMap[t.dispatch_plan_id] = (dispatchedMap[t.dispatch_plan_id] || 0) + Number(t.qty);
-    });
-  }
-
-  const planMap = {};
-  plans.forEach(p => {
-    if (!planMap[p.order_item_id]) planMap[p.order_item_id] = [];
-    planMap[p.order_item_id].push({ ...p, already_dispatched: dispatchedMap[p.plan_id] || 0 });
-  });
-
-  return items
-    .map(item => ({
-      ...item,
-      dispatch_plans: planMap[item.item_id] || [],
-    }));
+  return items.map(item => ({
+    ...item,
+    dispatch_plans: (item.dispatch_plans || []).map(withAlreadyDispatched),
+  }));
 };
 
 export const getSkipDeliveredItems = async () => {
-  const items = await fetchAllRows(() => supabase
-    .from('sales_order_items')
-    .select(`
-      *,
-      sales_orders!inner(
-        order_number, order_date, process_type, created_by, customer_id,
-        customers:customer_id(name)
-      ),
-      products:product_id(name, unit, mux)
-    `)
-    .eq('sales_orders.process_type', 'skip_delivered')
-    .order('created_at', { ascending: false }));
+  // Items (with their plans + transactions embedded) and the user names are
+  // independent, so both requests go out together.
+  const [items, usersRes] = await Promise.all([
+    fetchAllRows(() => supabase
+      .from('sales_order_items')
+      .select(`
+        *,
+        sales_orders!inner(
+          order_number, order_date, process_type, created_by, customer_id,
+          customers:customer_id(name)
+        ),
+        products:product_id!inner(name, unit, mux),
+        dispatch_plans(*, users:created_by(full_name), transactions(qty))
+      `)
+      .eq('products.is_deleted', false)
+      .eq('sales_orders.process_type', 'skip_delivered')
+      .eq('dispatch_plans.transactions.is_void', false)
+      .order('created_at', { ascending: false })),
+    supabase.from('users').select('user_id, full_name'),
+  ]);
   if (!items || items.length === 0) return [];
 
-  const ids = items.map(i => i.item_id);
-  const plans = await fetchInChunks(ids, (chunk) =>
-    supabase.from('dispatch_plans').select('*, users:created_by(full_name)').in('order_item_id', chunk)
-  );
-
-  const planIds = plans.map(p => p.plan_id).filter(Boolean);
-  const dispatchedMap = {};
-  if (planIds.length > 0) {
-    const txns = await fetchInChunks(planIds, (chunk) =>
-      supabase.from('transactions').select('dispatch_plan_id, qty').in('dispatch_plan_id', chunk).eq('is_void', false)
-    );
-    txns.forEach(t => {
-      dispatchedMap[t.dispatch_plan_id] = (dispatchedMap[t.dispatch_plan_id] || 0) + Number(t.qty);
-    });
-  }
-
-  const planMap = {};
-  plans.forEach(p => {
-    if (!planMap[p.order_item_id]) planMap[p.order_item_id] = [];
-    planMap[p.order_item_id].push({ ...p, already_dispatched: dispatchedMap[p.plan_id] || 0 });
-  });
-
-  const userIds = new Set(items.filter(i => i.sales_orders?.created_by).map(i => i.sales_orders.created_by));
-  const { data: users } = userIds.size > 0
-    ? await supabase.from('users').select('user_id, full_name').in('user_id', [...userIds])
-    : { data: [] };
   const userMap = {};
-  (users || []).forEach(u => { userMap[u.user_id] = u.full_name; });
+  (usersRes?.data || []).forEach(u => { userMap[u.user_id] = u.full_name; });
 
   return items
     .map(item => ({
       ...item,
-      dispatch_plans: planMap[item.item_id] || [],
+      dispatch_plans: (item.dispatch_plans || []).map(withAlreadyDispatched),
       person_name: userMap[item.sales_orders?.created_by] || '—',
     }))
     .filter(item => {
@@ -774,7 +773,7 @@ export const getAllDispatchPlans = async ({ statuses = null, informAfterDispatch
           product_id,
           quantity,
           godown_id,
-          products:product_id(name, unit, mux),
+          products:product_id!inner(name, unit, mux),
           godowns:godown_id(name),
           sales_orders!inner(
             order_number, order_date, process_type,
@@ -782,8 +781,12 @@ export const getAllDispatchPlans = async ({ statuses = null, informAfterDispatch
           )
         ),
         godowns:godown_id(name),
-        users:created_by(full_name)
+        users:created_by(full_name),
+        transactions(qty)
       `)
+      .eq('transactions.is_void', false)
+      // Dispatches of deleted products are not shown on Sales.
+      .eq('sales_order_items.products.is_deleted', false)
       .order('created_at', { ascending: false });
     if (Array.isArray(statuses) && statuses.length > 0) {
       q = q.in('dispatch_status', statuses);
@@ -796,31 +799,8 @@ export const getAllDispatchPlans = async ({ statuses = null, informAfterDispatch
     return q;
   });
 
-  const plansData = data || [];
-  const planIds = plansData.map(p => p.plan_id).filter(Boolean);
-  if (planIds.length > 0) {
-    // dispatch_plan_id .in() list is chunked to stay under the URL-length
-    // limit (see fetchInChunks above), and each chunk's own result is paged
-    // past the 1000-row cap via fetchAllRows — a plan can accumulate many
-    // transactions once edits/corrections pile up.
-    const txns = await fetchInChunks(planIds, (chunk) =>
-      fetchAllRows(() => supabase
-        .from('transactions')
-        .select('dispatch_plan_id, qty')
-        .in('dispatch_plan_id', chunk)
-        .eq('is_void', false)
-      ).then(rows => ({ data: rows, error: null }))
-    );
-    const dispatchedMap = {};
-    (txns || []).forEach(t => {
-      dispatchedMap[t.dispatch_plan_id] = (dispatchedMap[t.dispatch_plan_id] || 0) + Number(t.qty);
-    });
-    return plansData.map(plan => ({
-      ...plan,
-      already_dispatched: dispatchedMap[plan.plan_id] || 0,
-    }));
-  }
-  return plansData.map(plan => ({ ...plan, already_dispatched: 0 }));
+  // Each plan's live transactions come embedded in the same request.
+  return (data || []).map(withAlreadyDispatched);
 };
 
 // Every live (non-void) dispatch that has actually gone out, in the
@@ -832,22 +812,19 @@ export const getAllDispatchPlans = async ({ statuses = null, informAfterDispatch
 // dispatch, so it's left out (it would otherwise inflate Total Dispatched /
 // AVG Daily Consumption in Ultimate IMS).
 export const getDispatchTransactions = async () => {
+  // The plan's status rides along embedded in the same request (a deleted
+  // plan comes back as null, so its entries are left out as before).
   const txns = await fetchAllRows(() => supabase
     .from('transactions')
-    .select('txn_id, product_id, godown_id, qty, txn_date, dispatch_plan_id')
+    .select('txn_id, product_id, godown_id, qty, txn_date, dispatch_plan_id, plan:dispatch_plans(dispatch_status)')
     .eq('txn_type', 'OUT_GODOWN')
     .eq('is_void', false)
     .order('txn_id', { ascending: true }));
 
-  const planIds = [...new Set(txns.map(t => t.dispatch_plan_id).filter(Boolean))];
-  if (planIds.length === 0) return txns;
-  const plans = await fetchInChunks(planIds, (chunk) =>
-    supabase.from('dispatch_plans').select('plan_id, dispatch_status').in('plan_id', chunk)
-  );
-  const completed = new Set(
-    plans.filter(p => p.dispatch_status === 'Dispatch Done' || p.dispatch_status === 'Partially Dispatched').map(p => p.plan_id)
-  );
-  return txns.filter(t => !t.dispatch_plan_id || completed.has(t.dispatch_plan_id));
+  const isCompleted = (status) => status === 'Dispatch Done' || status === 'Partially Dispatched';
+  return txns
+    .filter(t => !t.dispatch_plan_id || isCompleted(t.plan?.dispatch_status))
+    .map(({ plan: _plan, ...t }) => t);
 };
 
 // Reserves `count` dispatch numbers by finding the highest existing numeric DN

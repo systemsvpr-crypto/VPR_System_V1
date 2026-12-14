@@ -1,14 +1,24 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { FolderTree, Edit2, Trash2, ChevronDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import DataTable from '@/components/DataTable';
 import useAuthStore from '../../../../store/authStore';
 import { canEditOrDelete } from '@/lib/permissions';
+import { getAllGodowns } from '../../../../services/masterService';
 
 const GroupTable = ({ groups, totalItems, loading, onEdit, onDelete, searchTerm, currentPage, totalPages, itemsPerPage, onPageChange, onItemsPerPageChange }) => {
   const { user } = useAuthStore();
   const userCanEdit = canEditOrDelete(user);
   const [expandedGroups, setExpandedGroups] = useState(new Set());
+  const [factoryNameById, setFactoryNameById] = useState({});
+
+  useEffect(() => {
+    let alive = true;
+    getAllGodowns()
+      .then(rows => { if (alive) setFactoryNameById(Object.fromEntries((rows || []).map(g => [g.godown_id, g.name]))); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
 
   const toggleExpand = (groupId) => {
     setExpandedGroups(prev => {
@@ -62,7 +72,7 @@ const GroupTable = ({ groups, totalItems, loading, onEdit, onDelete, searchTerm,
     <DataTable
       headers={[
         { label: '', className: 'w-10' },
-        'Group Name', 'Products', ...(userCanEdit ? ['Actions'] : [])
+        'Group Name', 'Production Factory', 'Products', ...(userCanEdit ? ['Actions'] : [])
       ]}
       data={rows}
       currentPage={currentPage}
@@ -81,6 +91,11 @@ const GroupTable = ({ groups, totalItems, loading, onEdit, onDelete, searchTerm,
                   className={`mx-auto text-slate-400 transition-transform duration-200 ${isExpanded ? 'rotate-0' : '-rotate-90'}`} />
               </td>
               <td className="px-4 py-3 text-center font-medium text-slate-800">{g.group_name}</td>
+              <td className="px-4 py-3 text-center">
+                {g.production_factory_id && factoryNameById[g.production_factory_id]
+                  ? <span className="inline-flex px-2.5 py-0.5 rounded-full text-[10px] sm:text-xs font-medium bg-indigo-50 text-indigo-700 border border-indigo-100">{factoryNameById[g.production_factory_id]}</span>
+                  : <span className="text-slate-300">—</span>}
+              </td>
               <td className="px-4 py-3 text-center">
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] sm:text-xs font-medium bg-blue-50 text-blue-700 border border-blue-100">
                   {g.allProducts?.length || 0}
@@ -103,7 +118,7 @@ const GroupTable = ({ groups, totalItems, loading, onEdit, onDelete, searchTerm,
             </tr>
             {isExpanded && (
               <tr>
-                <td colSpan={userCanEdit ? 4 : 3} className="px-0 py-0">
+                <td colSpan={userCanEdit ? 5 : 4} className="px-0 py-0">
                   <div className="bg-slate-50 border-t border-slate-100">
                     {g.allProducts && g.allProducts.length > 0 ? (
                       <div className="overflow-x-auto"><table className="w-full text-xs">
@@ -133,7 +148,12 @@ const GroupTable = ({ groups, totalItems, loading, onEdit, onDelete, searchTerm,
               <div className="flex items-center gap-2">
                 <ChevronDown size={16}
                   className={`text-slate-400 transition-transform duration-200 ${isExpanded ? 'rotate-0' : '-rotate-90'}`} />
-                <h4 className="font-semibold text-slate-800">{g.group_name}</h4>
+                <div>
+                  <h4 className="font-semibold text-slate-800">{g.group_name}</h4>
+                  {g.production_factory_id && factoryNameById[g.production_factory_id] && (
+                    <span className="text-[10px] text-indigo-600 font-medium">Factory: {factoryNameById[g.production_factory_id]}</span>
+                  )}
+                </div>
               </div>
               <div className="flex items-center gap-2" onClick={e => e.stopPropagation()}>
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] sm:text-xs font-medium bg-blue-50 text-blue-700 border border-blue-100">

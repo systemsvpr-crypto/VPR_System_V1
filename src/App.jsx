@@ -1,26 +1,28 @@
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import { ConfirmDialogProvider } from './hooks/useConfirm';
 import Layout from './components/Layout copy';
 import Login from './pages/Login';
-import MyProfile from './pages/MyProfile/MyProfile';
 import ProtectedRoute from './components/ProtectedRoute';
-import Settings from './pages/Settings/Settings';
-import Sales from './pages/Sales/Sales';
-import Purchase from './pages/Purchase/Purchase';
-import Master from './pages/Master/Master';
-import Pricing from './pages/Pricing/Pricing';
-import StockManagement from './pages/StockManagement/StockManagement';
-import TransporterTransactions from './pages/TransporterTransactions/TransporterTransactions';
-import LiveStockDashboard from './pages/LiveStockDashboard/LiveStockDashboard';
-import UltimateIMS from './pages/UltimateIMS/UltimateIMS';
-import ChecklistApp from './checklist/ChecklistApp';
-import DocsApp from './docs/DocsApp';
-import WhatsAppApp from './whatsapp/WhatsAppApp';
-import TransactionHistory from './pages/TransactionHistory/TransactionHistory';
 import SessionManager from './components/SessionManager';
 import { PAGES } from './constants';
+
+// Each page loads its own code only when it is opened (smaller first download).
+const MyProfile = lazy(() => import('./pages/MyProfile/MyProfile'));
+const Settings = lazy(() => import('./pages/Settings/Settings'));
+const Sales = lazy(() => import('./pages/Sales/Sales'));
+const Purchase = lazy(() => import('./pages/Purchase/Purchase'));
+const Master = lazy(() => import('./pages/Master/Master'));
+const Pricing = lazy(() => import('./pages/Pricing/Pricing'));
+const StockManagement = lazy(() => import('./pages/StockManagement/StockManagement'));
+const TransporterTransactions = lazy(() => import('./pages/TransporterTransactions/TransporterTransactions'));
+const LiveStockDashboard = lazy(() => import('./pages/LiveStockDashboard/LiveStockDashboard'));
+const UltimateIMS = lazy(() => import('./pages/UltimateIMS/UltimateIMS'));
+const ChecklistApp = lazy(() => import('./checklist/ChecklistApp'));
+const DocsApp = lazy(() => import('./docs/DocsApp'));
+const WhatsAppApp = lazy(() => import('./whatsapp/WhatsAppApp'));
+const TransactionHistory = lazy(() => import('./pages/TransactionHistory/TransactionHistory'));
 
 function App() {
   return (
@@ -29,6 +31,7 @@ function App() {
       <Router>
         <SessionManager />
         <Toaster position="top-right" containerStyle={{ zIndex: 99999 }} />
+        <Suspense fallback={null}>
         <Routes>
           <Route path="/login" element={<Login />} />
           <Route path="/" element={
@@ -55,6 +58,7 @@ function App() {
 
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </Suspense>
       </Router>
       </ConfirmDialogProvider>
     </div >

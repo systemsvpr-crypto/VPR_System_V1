@@ -8,6 +8,8 @@ import { format, differenceInCalendarDays } from 'date-fns';
 import toast from 'react-hot-toast';
 import { getAllOrderItemsForDispatch, calcKgLineAmount } from '../../../services/salesService';
 import { getAllProductStock, getAllProducts, getAllGodownProductLinks, isMultiProductGodown } from '../../../services/masterService';
+import { getGroupProductionFactories } from '../../../services/productGroupingService';
+import { isProductionFactory } from '@/lib/productionFactory';
 import { getReorderStatusItems, getPackagingSize } from '../../../services/purchaseService';
 import { isReceivedStatus, isAtTransporterGodown } from '@/lib/imsData';
 import { getProductGrouping } from '@/lib/productGrouping';
@@ -104,13 +106,34 @@ const compareLinesByPriority = (priority) => (a, b) => {
   return a.openDemand - b.openDemand;
 };
 
-const getLineTargetGodowns = (line, productGodownMap) => {
-  if (line.godownId) return [line.godownId];
-  if (line.planGodownIds?.length > 0 && line.unplannedQty <= 0) return line.planGodownIds;
-  const assignedIds = productGodownMap?.get(line.productId);
-  if (assignedIds?.length > 0) return assignedIds;
-  if (line.planGodownIds?.length > 0) return line.planGodownIds;
-  return null;
+const isPPFactoryName = (name) => (name || '').trim().toLowerCase() === 'pp factory';
+
+const isPPGodownName = (name) => (name || '').trim().toLowerCase() === 'pp godown';
+
+const getLineTargetGodowns = (line, productGodownMap, ppFactoryIds = [], ppGodownIds = [], productFactoryMap = null) => {
+  // Production factory (set on the product group) decides where a product is
+  // planned: only that factory's tab. No factory => Unassigned (purchase).
+  // Falls back to the legacy godown-link logic until any factory is configured.
+  if (productFactoryMap && productFactoryMap.size > 0) {
+    const f = productFactoryMap.get(line.productId);
+    return f ? [f] : null;
+  }
+  let base = null;
+  if (line.godownId) base = [line.godownId];
+  else if (line.planGodownIds?.length > 0 && line.unplannedQty <= 0) base = line.planGodownIds;
+  else {
+    const assignedIds = productGodownMap?.get(line.productId);
+    if (assignedIds?.length > 0) base = assignedIds;
+    else if (line.planGodownIds?.length > 0) base = line.planGodownIds;
+  }
+  // Every product linked to PP FACTORY always belongs to its production planning,
+  // regardless of the order/plan godown (e.g. PP Godown) or stock there.
+  // PP Godown demand is also planned at PP FACTORY (production happens only there).
+  const linked = productGodownMap?.get(line.productId) || [];
+  const isPPProduct = linked.some(id => ppFactoryIds.includes(id) || ppGodownIds.includes(id))
+    || (base || []).some(id => ppGodownIds.includes(id));
+  if (!isPPProduct || ppFactoryIds.length === 0) return base;
+  return [...new Set([...(base || []).filter(id => !ppGodownIds.includes(id)), ...ppFactoryIds])];
 };
 
 /* ──────────────────────────────────────────────────────────
@@ -120,6 +143,7 @@ const computeProductionPlan = ({
   orderLines,
   productMap,
   productGodownMap,
+  productFactoryMap,
   locations,
   godownNameMap,
   stockMap,
@@ -132,12 +156,15 @@ const computeProductionPlan = ({
 }) => {
   const isAll = activeLocation === ALL_LOCATIONS;
   const isUnassigned = activeLocation === UNASSIGNED_LOCATION;
+  const ppFactoryIds = [...godownNameMap.entries()].filter(([, n]) => isPPFactoryName(n)).map(([id]) => id);
+  const ppGodownIds = [...godownNameMap.entries()].filter(([, n]) => isPPGodownName(n)).map(([id]) => id);
+  const isPPFactoryView = ppFactoryIds.includes(activeLocation);
 
   // Filter order lines by location (using order godown -> plan godown ->
   // assigned godown(s) from godown_products/products) & demand scope.
   const relevantLines = [];
   orderLines.forEach(line => {
-    const targets = getLineTargetGodowns(line, productGodownMap);
+    const targets = getLineTargetGodowns(line, productGodownMap, ppFactoryIds, ppGodownIds, productFactoryMap);
     if (isUnassigned) {
       if (targets !== null) return;
     } else if (!isAll) {
@@ -182,8 +209,11 @@ const computeProductionPlan = ({
 
     // Target / requirement godowns: product's assigned godown(s) (Master > Godowns),
     // explicit order godown(s), and any pending dispatch plan godown(s).
+    // PP products live only in PP FACTORY / PP Godown - no other godown applies.
+    const isPPProduct = isPPFactoryView || ppFactoryIds.includes(productFactoryMap?.get(productId));
+    const ppOnlyIds = [...ppFactoryIds, ...ppGodownIds];
     const assignedGodowns = (productGodownMap?.get(productId) || [])
-      .filter(gid => godownNameMap.has(gid))
+      .filter(gid => godownNameMap.has(gid) && (!isPPProduct || ppOnlyIds.includes(gid)))
       .map(gid => ({ godownId: gid, godownName: godownNameMap.get(gid), demandQty: null }));
     const assignedGodown = assignedGodowns[0] || null;
 
@@ -208,15 +238,24 @@ const computeProductionPlan = ({
       demandQty: qty,
     }));
 
-    const targetGodowns = orderGodowns.length > 0 ? orderGodowns : assignedGodowns;
+    const ppOrderGodowns = isPPProduct ? orderGodowns.filter(g => ppOnlyIds.includes(g.godownId)) : orderGodowns;
+    const targetGodowns = ppOrderGodowns.length > 0 ? ppOrderGodowns : assignedGodowns;
 
-    const rawStock = isAll
-      ? roundQty(locations.reduce((s, loc) => s + (stockMap[productId]?.[loc.godown_id] ?? 0), 0))
-      : roundQty(stockMap[productId]?.[activeLocation] ?? 0);
+    // Stock is counted across ALL own godowns for factory-mapped products and for
+    // the Unassigned (purchase) view; the tab's factory is only where it's produced.
+    const useTotalStock = isAll || isUnassigned || (productFactoryMap?.size > 0 && productFactoryMap.has(productId));
+    // PP products: shortage is checked against PP FACTORY stock first, then PP Godown.
+    // Stock in any other godown is ignored for PP planning.
+    const ppSourceIds = isPPFactoryView ? [activeLocation, ...ppGodownIds] : [];
+    const rawStock = isPPFactoryView
+      ? roundQty(ppSourceIds.reduce((s, gid) => s + (stockMap[productId]?.[gid] ?? 0), 0))
+      : useTotalStock
+        ? roundQty(locations.reduce((s, loc) => s + (stockMap[productId]?.[loc.godown_id] ?? 0), 0))
+        : roundQty(stockMap[productId]?.[activeLocation] ?? 0);
     const availableStock = roundQty(Math.max(0, rawStock));
-    const otherGodowns = isAll
+    const otherGodowns = (isAll || isUnassigned)
       ? []
-      : positiveGodownStocks.filter(g => g.godownId !== activeLocation);
+      : isPPProduct ? [] : positiveGodownStocks.filter(g => g.godownId !== activeLocation);
 
     // Purchase pipeline for this product (scoped by location if selected, or global)
     const pipe = (isAll
@@ -485,6 +524,7 @@ const ProductionPlanning = ({ godowns = [], products: propProducts = [], user, o
   const [reorderItems, setReorderItems] = useState([]);
   const [fetchedProducts, setFetchedProducts] = useState([]);
   const [godownProductLinks, setGodownProductLinks] = useState([]);
+  const [groupFactories, setGroupFactories] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [lastUpdated, setLastUpdated] = useState(null);
@@ -512,18 +552,20 @@ const ProductionPlanning = ({ godowns = [], products: propProducts = [], user, o
   const loadData = useCallback(async (silent = false) => {
     silent ? setRefreshing(true) : setLoading(true);
     try {
-      const [orderData, stockData, indentData, prodData, gpData] = await Promise.all([
+      const [orderData, stockData, indentData, prodData, gpData, gfData] = await Promise.all([
         getAllOrderItemsForDispatch(),
         getAllProductStock().catch(() => []),
         getReorderStatusItems().catch(() => []),
         propProducts.length > 0 ? Promise.resolve(propProducts) : getAllProducts().catch(() => []),
         getAllGodownProductLinks().catch(() => []),
+        getGroupProductionFactories(),
       ]);
       setRawItems(orderData || []);
       setStockRows(stockData || []);
       setReorderItems(indentData || []);
       if (prodData?.length > 0) setFetchedProducts(prodData);
       setGodownProductLinks(gpData || []);
+      setGroupFactories(gfData || []);
       setLastUpdated(new Date());
     } catch {
       toast.error('Failed to load production planning data');
@@ -571,6 +613,18 @@ const ProductionPlanning = ({ godowns = [], products: propProducts = [], user, o
     });
     return map;
   }, [godownProductLinks, productsList, multiGodownIdSet]);
+
+  // productId -> production factory godown id (from the product's group)
+  const productFactoryMap = useMemo(() => {
+    const byGroup = new Map((groupFactories || []).map(r => [r.group_id, r.production_factory_id]));
+    const m = new Map();
+    if (byGroup.size === 0) return m;
+    (productsList || []).forEach(p => {
+      const f = p.group_id && byGroup.get(p.group_id);
+      if (f) m.set(p.product_id, f);
+    });
+    return m;
+  }, [groupFactories, productsList]);
 
   const locations = useMemo(() =>
     (godowns || [])
@@ -724,25 +778,25 @@ const ProductionPlanning = ({ godowns = [], products: propProducts = [], user, o
 
   // Compute plans for All + each individual Own godown (for location tabs)
   const allPlan = useMemo(() => computeProductionPlan({
-    orderLines, productMap, productGodownMap, locations, godownNameMap, stockMap, pipelineMap,
+    orderLines, productMap, productGodownMap, productFactoryMap, locations, godownNameMap, stockMap, pipelineMap,
     activeLocation: ALL_LOCATIONS, demandScope, includeInTransit, sortPriority, customPlanQty,
-  }), [orderLines, productMap, productGodownMap, locations, godownNameMap, stockMap, pipelineMap, demandScope, includeInTransit, sortPriority, customPlanQty]);
+  }), [orderLines, productMap, productGodownMap, productFactoryMap, locations, godownNameMap, stockMap, pipelineMap, demandScope, includeInTransit, sortPriority, customPlanQty]);
 
   const plansByLocation = useMemo(() => {
     const map = new Map();
     locations.forEach(loc => {
       map.set(loc.godown_id, computeProductionPlan({
-        orderLines, productMap, productGodownMap, locations, godownNameMap, stockMap, pipelineMap,
+        orderLines, productMap, productGodownMap, productFactoryMap, locations, godownNameMap, stockMap, pipelineMap,
         activeLocation: loc.godown_id, demandScope, includeInTransit, sortPriority, customPlanQty,
       }));
     });
     return map;
-  }, [orderLines, productMap, productGodownMap, locations, godownNameMap, stockMap, pipelineMap, demandScope, includeInTransit, sortPriority, customPlanQty]);
+  }, [orderLines, productMap, productGodownMap, productFactoryMap, locations, godownNameMap, stockMap, pipelineMap, demandScope, includeInTransit, sortPriority, customPlanQty]);
 
   const unassignedPlan = useMemo(() => computeProductionPlan({
-    orderLines, productMap, productGodownMap, locations, godownNameMap, stockMap, pipelineMap,
+    orderLines, productMap, productGodownMap, productFactoryMap, locations, godownNameMap, stockMap, pipelineMap,
     activeLocation: UNASSIGNED_LOCATION, demandScope, includeInTransit, sortPriority, customPlanQty,
-  }), [orderLines, productMap, productGodownMap, locations, godownNameMap, stockMap, pipelineMap, demandScope, includeInTransit, sortPriority, customPlanQty]);
+  }), [orderLines, productMap, productGodownMap, productFactoryMap, locations, godownNameMap, stockMap, pipelineMap, demandScope, includeInTransit, sortPriority, customPlanQty]);
 
   const isAllMode = activeLocation === ALL_LOCATIONS;
   const isUnassignedMode = activeLocation === UNASSIGNED_LOCATION;
@@ -754,7 +808,7 @@ const ProductionPlanning = ({ godowns = [], products: propProducts = [], user, o
   const activeLocationName = isAllMode
     ? 'All Own Godowns'
     : isUnassignedMode
-    ? 'Unassigned Godown'
+    ? 'No Factory (Purchase Indent)'
     : (locations.find(l => l.godown_id === activeLocation)?.name || 'Godown');
 
   useEffect(() => {
@@ -996,7 +1050,7 @@ const ProductionPlanning = ({ godowns = [], products: propProducts = [], user, o
             </div>
           </button>
 
-          {locations.map(loc => {
+          {locations.filter(loc => !isPPGodownName(loc.name) && (productFactoryMap.size === 0 || isProductionFactory(loc))).map(loc => {
             const locPlan = plansByLocation.get(loc.godown_id);
             const isActive = loc.godown_id === activeLocation;
             const orderedCount = locPlan?.totals?.orderedProducts || 0;
@@ -1049,7 +1103,7 @@ const ProductionPlanning = ({ godowns = [], products: propProducts = [], user, o
               <Warehouse size={18} className={`shrink-0 ${isUnassignedMode ? 'text-indigo-600' : 'text-slate-500'}`} />
               <div className="min-w-0">
                 <div className={`text-sm font-semibold leading-tight truncate ${isUnassignedMode ? 'text-indigo-700' : 'text-slate-700'}`}>
-                  Unassigned
+                  {productFactoryMap.size > 0 ? 'Purchase Indent' : 'Unassigned'}
                 </div>
                 <div className={`text-[10px] leading-tight font-medium ${unassignedPlan.totals.shortageProducts > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
                   {unassignedPlan.totals.shortageProducts > 0

@@ -1,6 +1,7 @@
 import { supabase, fetchAllRows, fetchAllRowsInChunks } from '../supabase';
 import { sendPurchaseDeliveredWhatsapp } from './whatsappService';
 import { roundQty } from '../lib/qty';
+import { getProductGrouping } from '../lib/productGrouping';
 
 const getTodayLocal = () => {
   const d = new Date();
@@ -129,6 +130,8 @@ const isIndentNumberConflict = (error) =>
 // purchase_indents can easily exceed the 1000-row cap once a few hundred
 // indents pile up — page past it rather than fetch a single unbounded request.
 export const getAllIndents = async () => {
+  // Each item's Arrived deliveries come embedded in the same request, instead
+  // of a second round of chunked purchase_deliveries lookups.
   const indents = await fetchAllRows(() => supabase
     .from('purchase_indents')
     .select(`
@@ -137,32 +140,17 @@ export const getAllIndents = async () => {
       purchase_indent_items(
         *,
         product_groups:group_id(group_name),
-        products:product_id(name, unit, group_id, brand_name, category, product_groups:group_id(group_name))
+        products:product_id(name, unit, group_id, brand_name, category, product_groups:group_id(group_name)),
+        arrived_deliveries:purchase_deliveries(received_quantity)
       )
     `)
+    .eq('purchase_indent_items.arrived_deliveries.status', 'Arrived')
     .order('created_at', { ascending: false }));
-
-  const allItems = (indents || []).flatMap(o => o.purchase_indent_items || []);
-  const itemIds = allItems.map(i => i.item_id).filter(Boolean);
-
-  let deliverySums = [];
-  if (itemIds.length > 0) {
-    deliverySums = await fetchAllRowsInChunks(itemIds, (chunk) => supabase
-      .from('purchase_deliveries')
-      .select('item_id, received_quantity')
-      .eq('status', 'Arrived')
-      .in('item_id', chunk));
-  }
-
-  const sumMap = {};
-  deliverySums.forEach(d => {
-    sumMap[d.item_id] = (sumMap[d.item_id] || 0) + Number(d.received_quantity);
-  });
 
   return (indents || []).map(indent => ({
     ...indent,
-    purchase_indent_items: (indent.purchase_indent_items || []).map(item => {
-      const received_qty = sumMap[item.item_id] || 0;
+    purchase_indent_items: (indent.purchase_indent_items || []).map(({ arrived_deliveries, ...item }) => {
+      const received_qty = (arrived_deliveries || []).reduce((sum, d) => sum + Number(d.received_quantity), 0);
       return {
         ...item,
         received_qty,
@@ -1761,57 +1749,42 @@ export const getInTransitAawakDeliveries = async () => {
 // with its approval info and its lifts rolled up into "still moving" (In Transit /
 // AT TPT GDN) vs "received" (Arrived / Received) quantities and godowns.
 export const getPurchaseDashboardItems = async () => {
-  const items = await fetchAllRows(() => supabase
-    .from('purchase_indent_items')
-    .select(`
-      *,
-      product_groups:group_id(group_name),
-      products:product_id(name, unit, group_id, brand_name, category, product_groups:group_id(group_name)),
-      item_vendor:vendor_id(name),
-      purchase_indents!inner(
-        indent_id, indent_date, indent_number, process_type, is_void, group_id, product_groups:group_id(group_name)
-      ),
-      purchase_deliveries(
-        delivery_id, lifting_number, delivery_date, expected_delivery_date, status, received_quantity, group_id, product_groups:group_id(group_name),
-        transporter_id, lr_number, vehicle_number, driver_phone_number,
-        transporters:transporter_id(name, vehicle_number, driver_phone_number),
-        purchase_delivery_godowns(godown_id, qty, group_id, product_groups:group_id(group_name), godowns:godown_id(name))
-      )
-    `)
-    .eq('purchase_indents.is_void', false)
-    .order('created_at', { ascending: false }));
+  // Approver names and approved-vendor names are resolved from the users /
+  // vendors tables rather than embedded (approved_by / approved_vendor_id
+  // have no FK registered in PostgREST). Both tables are small, so they are
+  // read whole, in parallel with the items, instead of in a second round.
+  const [items, approversRes, vendorsRes] = await Promise.all([
+    fetchAllRows(() => supabase
+      .from('purchase_indent_items')
+      .select(`
+        *,
+        product_groups:group_id(group_name),
+        products:product_id(name, unit, group_id, brand_name, category, product_groups:group_id(group_name)),
+        item_vendor:vendor_id(name),
+        purchase_indents!inner(
+          indent_id, indent_date, indent_number, process_type, is_void, group_id, product_groups:group_id(group_name)
+        ),
+        purchase_deliveries(
+          delivery_id, lifting_number, delivery_date, expected_delivery_date, status, received_quantity, group_id, product_groups:group_id(group_name),
+          transporter_id, lr_number, vehicle_number, driver_phone_number,
+          transporters:transporter_id(name, vehicle_number, driver_phone_number),
+          purchase_delivery_godowns(godown_id, qty, group_id, product_groups:group_id(group_name), godowns:godown_id(name))
+        )
+      `)
+      .eq('purchase_indents.is_void', false)
+      .order('created_at', { ascending: false })),
+    supabase.from('users').select('user_id, full_name'),
+    fetchAllRows(() => supabase.from('vendors').select('vendor_id, name')),
+  ]);
 
-  // Resolved separately (rather than embedded via `approved_by(full_name)`) so
-  // this keeps working even before the approved_by foreign key is registered
-  // in PostgREST's schema cache — it only needs the plain column to exist.
-  const approverIds = Array.from(new Set((items || []).map(i => i.approved_by).filter(Boolean)));
-  let approverMap = {};
-  if (approverIds.length > 0) {
-    const { data: approvers } = await supabase
-      .from('users')
-      .select('user_id, full_name')
-      .in('user_id', approverIds);
-    (approvers || []).forEach(u => {
-      approverMap[u.user_id] = u.full_name;
-    });
-  }
-
-  // Same reasoning as approved_by above — approved_vendor_id has no FK to
-  // vendors, so it can't be embedded via `approved_vendor:approved_vendor_id(name)`.
-  // Resolved against the Vendor Master with one lookup query instead.
-  const approvedVendorIds = Array.from(
-    new Set((items || []).map(i => i.approved_vendor_id).filter(Boolean)),
-  );
-  let approvedVendorMap = {};
-  if (approvedVendorIds.length > 0) {
-    const { data: vendors } = await supabase
-      .from('vendors')
-      .select('vendor_id, name')
-      .in('vendor_id', approvedVendorIds);
-    (vendors || []).forEach(v => {
-      approvedVendorMap[v.vendor_id] = v.name;
-    });
-  }
+  const approverMap = {};
+  (approversRes?.data || []).forEach(u => {
+    approverMap[u.user_id] = u.full_name;
+  });
+  const approvedVendorMap = {};
+  (vendorsRes || []).forEach(v => {
+    approvedVendorMap[v.vendor_id] = v.name;
+  });
 
   return (items || []).map(item => {
     const indent = item.purchase_indents || {};
@@ -1860,7 +1833,7 @@ export const getPurchaseDashboardItems = async () => {
 
     const quantity = Number(item.quantity || 0);
     const rate = Number(item.rate || 0);
-    const groupName = item.product_groups?.group_name || item.products?.product_groups?.group_name || (item.products?.brand_name && item.products?.category ? `${item.products.brand_name} ${item.products.category}`.trim() : null) || '—';
+    const groupName = item.product_groups?.group_name || item.products?.product_groups?.group_name || getProductGrouping(item.products) || '—';
 
     return {
       item_id: item.item_id,

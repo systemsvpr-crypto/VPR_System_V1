@@ -119,6 +119,111 @@ const getAppStage = () => {
   return null;
 };
 
+// ---------------------------------------------------------------------------
+// Read speed-ups (all in the fetch layer, so every service and page gets them):
+//
+// 1. In-flight de-duplication — when the same GET is already on its way (React
+//    StrictMode mounts twice, several components ask for getAllProducts at the
+//    same time, ...), the later callers share the first request instead of
+//    sending another one.
+// 2. A short-lived response cache (READ_CACHE_TTL_MS) for the core business
+//    tables, so switching tabs / pages and coming back is instant. It is
+//    emptied on ANY write made from this app (insert, update, delete, rpc, edge
+//    function) — in this tab and in the user's other tabs — so the user never
+//    sees their own change missing. Data written by *other* users shows up
+//    after at most READ_CACHE_TTL_MS.
+//    Tables that are refreshed by realtime subscriptions or polling (users,
+//    WhatsApp, checklist, docs, ...) are never cached, only de-duplicated.
+// ---------------------------------------------------------------------------
+const READ_CACHE_TTL_MS = 20_000;
+const READ_CACHE_MAX_ENTRIES = 300;
+const CACHEABLE_TABLES = new Set([
+  'products', 'godowns', 'godown_stock', 'godown_products',
+  'product_groups', 'product_group_members', 'product_group_history',
+  'transactions', 'dispatch_plans', 'sales_orders', 'sales_order_items',
+  'purchase_indents', 'purchase_indent_items', 'purchase_deliveries',
+  'purchase_delivery_godowns', 'purchase_delivery_deletions',
+  'customers', 'vendors', 'transporters', 'ranks', 'freight_rates',
+  'departments', 'designations', 'divisions',
+]);
+const readCache = new Map();   // key -> { at, snap }
+const inflight = new Map();    // key -> Promise<snap>
+let cacheGeneration = 0;
+
+const cacheChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('vpr-read-cache') : null;
+const clearLocalReadCache = () => {
+  cacheGeneration += 1;
+  readCache.clear();
+  inflight.clear();
+};
+cacheChannel?.addEventListener('message', clearLocalReadCache);
+
+// Drop every cached read (this tab and the user's other open tabs).
+export const invalidateReadCache = () => {
+  clearLocalReadCache();
+  try { cacheChannel?.postMessage('clear'); } catch { /* ignore */ }
+};
+
+const tableOf = (url) => (url.match(/\/rest\/v1\/([^/?]+)/) || [])[1];
+
+const snapToResponse = (snap) => new Response(
+  snap.status === 204 || snap.status === 304 || snap.method === 'HEAD' ? null : snap.body,
+  { status: snap.status, statusText: snap.statusText, headers: snap.headers },
+);
+
+const abortError = (signal) => signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
+
+// Each caller keeps its own AbortSignal even though the network request is shared.
+const withSignal = (promise, signal) => {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(abortError(signal));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(abortError(signal));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (v) => { signal.removeEventListener('abort', onAbort); resolve(v); },
+      (e) => { signal.removeEventListener('abort', onAbort); reject(e); },
+    );
+  });
+};
+
+const cachedRead = (url, init, userId) => {
+  const h = init.headers;
+  const key = [init.method, url, h.get('Accept') || '', h.get('Prefer') || '', h.get('Accept-Profile') || '', h.get('Range') || '', userId || ''].join('|');
+  const cacheable = CACHEABLE_TABLES.has(tableOf(url));
+
+  if (cacheable) {
+    const hit = readCache.get(key);
+    if (hit && Date.now() - hit.at < READ_CACHE_TTL_MS) return Promise.resolve(snapToResponse(hit.snap));
+    if (hit) readCache.delete(key);
+  }
+
+  let shared = inflight.get(key);
+  if (!shared) {
+    const gen = cacheGeneration;
+    const { signal: _signal, ...rest } = init;
+    shared = fetch(url, rest)
+      .then(async (res) => ({
+        method: init.method,
+        status: res.status,
+        statusText: res.statusText,
+        headers: [...res.headers.entries()],
+        body: await res.text(),
+      }))
+      .then((snap) => {
+        // Only keep it if no write happened while it was on its way.
+        if (cacheable && snap.status >= 200 && snap.status < 300 && gen === cacheGeneration) {
+          if (readCache.size >= READ_CACHE_MAX_ENTRIES) readCache.delete(readCache.keys().next().value);
+          readCache.set(key, { at: Date.now(), snap });
+        }
+        return snap;
+      })
+      .finally(() => { if (inflight.get(key) === shared) inflight.delete(key); });
+    inflight.set(key, shared);
+  }
+  return withSignal(shared, init.signal).then(snapToResponse);
+};
+
 // Tells the database which app user is making each data request, so its
 // triggers can record who created / edited / deleted a row. VPR logs in through
 // its own `users` table, not Supabase Auth, so the user rides along as request
@@ -141,7 +246,16 @@ const withAppUser = (input, init = {}) => {
         if (stage) headers.set('x-app-stage', encodeURIComponent(stage));
       }
 
+      if (method === 'GET' || method === 'HEAD') {
+        return cachedRead(target, { ...init, method, headers }, u?.user_id);
+      }
+      // Any write (insert / update / delete / rpc) can change what a read returns.
+      invalidateReadCache();
       return fetch(target, { ...init, headers });
+    }
+    // Edge functions and storage writes can change table data too.
+    if (url && (url.includes('/functions/v1/') || (url.includes('/storage/v1/') && String(init.method || 'GET').toUpperCase() !== 'GET'))) {
+      invalidateReadCache();
     }
   } catch {
     // fall through to the plain request
@@ -164,56 +278,203 @@ export const supabase = createClient(supabaseUrl, supabaseKey, { global: { fetch
 // call (e.g. `() => supabase.from('transactions').select('*').eq(...)`),
 // not an already-built/awaited query — each page needs its own builder.
 const PAGE_SIZE = 1000;
+// How many requests one helper call keeps on the wire at once.
+const PARALLEL_REQUESTS = 6;
 
-export const fetchAllRows = async (buildQuery) => {
-  let rows = [];
-  let from = 0;
-  for (; ;) {
-    const { data, error } = await buildQuery().range(from, from + PAGE_SIZE - 1);
-    if (error) throw error;
-    rows = rows.concat(data || []);
-    if (!data || data.length < PAGE_SIZE) break;
-    from += PAGE_SIZE;
-  }
-  return rows;
+// Runs async tasks with at most `limit` running at a time; results keep input order.
+export const runLimited = async (tasks, limit = PARALLEL_REQUESTS) => {
+  const results = new Array(tasks.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < tasks.length) {
+      const i = next++;
+      results[i] = await tasks[i]();
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, worker));
+  return results;
 };
+
+// Asks PostgREST for the exact total along with the first page, so every
+// remaining page can be requested at once instead of one after another.
+const withExactCount = (query) => {
+  try {
+    const prefer = query.headers?.get?.('Prefer') || '';
+    if (!/count=/.test(prefer) && typeof query.setHeader === 'function') {
+      query.setHeader('Prefer', prefer ? `${prefer}, count=exact` : 'count=exact');
+    }
+  } catch { /* without a count we fall back to fetching in waves */ }
+  return query;
+};
+
+const fetchPage = async (buildQuery, from, to) => {
+  const { data, error, count } = await buildQuery().range(from, to);
+  if (error) throw error;
+  return { data: data || [], count };
+};
+
+// Remembers how many pages a query needed last time (kept across reloads), so
+// next time every page is requested in the same moment as the first one,
+// instead of waiting for the first page's count before asking for the rest.
+const PAGE_HINTS_KEY = 'vpr-page-hints';
+const PAGE_HINTS_MAX = 300;
+const pageHints = (() => {
+  try { return new Map(Object.entries(JSON.parse(localStorage.getItem(PAGE_HINTS_KEY) || '{}'))); }
+  catch { return new Map(); }
+})();
+let saveHintsTimer = null;
+const rememberPages = (key, pages) => {
+  if (!key) return;
+  if (pages <= 1) { if (!pageHints.delete(key)) return; }
+  else {
+    if (pageHints.get(key) === pages) return;
+    pageHints.delete(key);
+    pageHints.set(key, pages);
+    while (pageHints.size > PAGE_HINTS_MAX) pageHints.delete(pageHints.keys().next().value);
+  }
+  clearTimeout(saveHintsTimer);
+  saveHintsTimer = setTimeout(() => {
+    try { localStorage.setItem(PAGE_HINTS_KEY, JSON.stringify(Object.fromEntries(pageHints))); } catch { /* ignore */ }
+  }, 500);
+};
+const queryKey = (buildQuery) => {
+  try {
+    const q = buildQuery();
+    return q?.url ? `${q.method || 'GET'} ${String(q.url)}` : null;
+  } catch { return null; }
+};
+
+// Paging with .range() is only correct when the sort order is total: with
+// `order=created_at` alone, rows sharing a created_at (bulk inserts) can swap
+// places between page requests, so one row shows up twice and another not at
+// all. Every paged read therefore ends its ORDER BY with the table's primary
+// key. That never changes the visible order — it only settles ties.
+const TIE_BREAKERS = {
+  transactions: ['txn_id'], products: ['product_id'], purchase_deliveries: ['delivery_id'],
+  dispatch_plans: ['plan_id'], purchase_indent_items: ['item_id'], sales_order_items: ['item_id'],
+  product_groups: ['group_id'], godowns: ['godown_id'], sales_orders: ['order_id'],
+  purchase_indents: ['indent_id'], godown_stock: ['product_id', 'godown_id'], users: ['user_id'],
+  vendors: ['vendor_id'], customers: ['customer_id'], transporters: ['transporter_id'],
+  ranks: ['rank_id'], purchase_delivery_deletions: ['deletion_id'],
+  purchase_delivery_godowns: ['id'], product_group_members: ['id'], product_group_history: ['id'],
+  godown_products: ['id'], departments: ['id'], designations: ['id'], system_audit_logs: ['id'],
+  user_daily_activity: ['id'], holidays: ['id'], working_day_calender: ['id'],
+  checklist: ['id'], delegation: ['id'],
+};
+const stableOrder = (buildQuery) => () => {
+  const q = buildQuery();
+  try {
+    const url = q?.url;
+    const cols = url && TIE_BREAKERS[tableOf(String(url))];
+    if (cols && typeof q.order === 'function') {
+      const current = (url.searchParams.get('order') || '').split(',').map(s => s.split('.')[0]);
+      for (const c of cols) if (!current.includes(c)) q.order(c, { ascending: true });
+    }
+  } catch { /* leave the query as it is */ }
+  return q;
+};
+
+// Pages [start, end] (end inclusive, Infinity = all) in parallel.
+// Returns { data, count } where count is the exact total when PostgREST gave it.
+const fetchPagesParallel = async (rawBuildQuery, start = 0, end = Infinity) => {
+  const buildQuery = stableOrder(rawBuildQuery);
+  const key = start === 0 && end === Infinity ? queryKey(buildQuery) : null;
+  const hinted = key ? pageHints.get(key) || 1 : 1;
+
+  const firstEnd = Math.min(start + PAGE_SIZE - 1, end);
+  const firstReq = withExactCount(buildQuery()).range(start, firstEnd);
+  // Pages we expect to exist (from the last run), requested together with the first.
+  const early = [];
+  for (let p = 1; p < hinted; p++) {
+    const from = start + p * PAGE_SIZE;
+    if (from > end) break;
+    early.push(() => fetchPage(buildQuery, from, Math.min(from + PAGE_SIZE - 1, end)));
+  }
+  const [firstRes, earlyPages] = await Promise.all([firstReq, runLimited(early)]);
+  const { data: first, error, count } = firstRes;
+  if (error) throw error;
+  let rows = first || [];
+  if (rows.length < PAGE_SIZE || firstEnd >= end) {
+    rememberPages(key, 1);
+    return { data: rows, count };
+  }
+  let fetchedUpTo = firstEnd;
+  for (const p of earlyPages) {
+    rows = rows.concat(p.data);
+    fetchedUpTo += PAGE_SIZE;
+    if (p.data.length < PAGE_SIZE) {
+      rememberPages(key, Math.ceil(rows.length / PAGE_SIZE) || 1);
+      return { data: rows, count };
+    }
+  }
+
+  if (typeof count === 'number') {
+    const last = Math.min(count - 1, end);
+    const tasks = [];
+    for (let from = fetchedUpTo + 1; from <= last; from += PAGE_SIZE) {
+      const to = Math.min(from + PAGE_SIZE - 1, end);
+      tasks.push(() => fetchPage(buildQuery, from, to));
+    }
+    const pages = await runLimited(tasks);
+    for (const p of pages) rows = rows.concat(p.data);
+    // Rows added between the count and the last page: pick up any tail.
+    const lastPage = pages[pages.length - 1];
+    if (lastPage && lastPage.data.length === PAGE_SIZE && last + 1 <= end) {
+      const tail = await fetchPagesParallel(buildQuery, last + 1, end);
+      rows = rows.concat(tail.data);
+    }
+    rememberPages(key, Math.ceil(rows.length / PAGE_SIZE) || 1);
+    return { data: rows, count };
+  }
+
+  // No count available: fetch in parallel waves until a page comes back short.
+  let from = fetchedUpTo + 1;
+  for (;;) {
+    const tasks = [];
+    for (let k = 0; k < PARALLEL_REQUESTS && from <= end; k++, from += PAGE_SIZE) {
+      const f = from;
+      tasks.push(() => fetchPage(buildQuery, f, Math.min(f + PAGE_SIZE - 1, end)));
+    }
+    if (tasks.length === 0) break;
+    const pages = await runLimited(tasks);
+    let done = false;
+    for (const p of pages) {
+      rows = rows.concat(p.data);
+      if (p.data.length < PAGE_SIZE) { done = true; break; }
+    }
+    if (done) break;
+  }
+  rememberPages(key, Math.ceil(rows.length / PAGE_SIZE) || 1);
+  return { data: rows, count: undefined };
+};
+
+export const fetchAllRows = async (buildQuery) => (await fetchPagesParallel(buildQuery)).data;
 
 // Supabase's API gateway rejects a request with a bare 400 "Bad Request" once
 // its URL gets too long — an `.in()` filter built from every id in a growing
 // table (e.g. every approved indent item) crosses that line as data grows.
 // Split the id list into bounded chunks, page each chunk's result with
 // fetchAllRows (so no chunk is silently capped at 1000 rows), and merge.
+// The chunks are fetched in parallel.
 //
 // `buildQuery(chunk)` must return a FRESH, un-awaited query builder.
 const IN_CHUNK_SIZE = 150;
 
 export const fetchAllRowsInChunks = async (ids, buildQuery) => {
-  let rows = [];
+  const tasks = [];
   for (let i = 0; i < ids.length; i += IN_CHUNK_SIZE) {
     const chunk = ids.slice(i, i + IN_CHUNK_SIZE);
-    rows = rows.concat(await fetchAllRows(() => buildQuery(chunk)));
+    tasks.push(() => fetchAllRows(() => buildQuery(chunk)));
   }
-  return rows;
+  return (await runLimited(tasks)).flat();
 };
 
 // Same as fetchAllRows, but for a query built with `{ count: 'exact' }` where
 // the caller also needs the total matching-row count (e.g. for a "total
-// products" figure) — Postgrest reports that exact count on every page's
-// response regardless of the `.range()` used, so any one page's `count` is
-// the real total.
+// products" figure).
 export const fetchAllRowsWithCount = async (buildQuery) => {
-  let rows = [];
-  let from = 0;
-  let count = 0;
-  for (; ;) {
-    const { data, error, count: c } = await buildQuery().range(from, from + PAGE_SIZE - 1);
-    if (error) throw error;
-    if (typeof c === 'number') count = c;
-    rows = rows.concat(data || []);
-    if (!data || data.length < PAGE_SIZE) break;
-    from += PAGE_SIZE;
-  }
-  return { data: rows, count };
+  const { data, count } = await fetchPagesParallel(buildQuery);
+  return { data, count: typeof count === 'number' ? count : data.length };
 };
 
 // Fetches an arbitrary inclusive range `[from, to]` (potentially wider than
@@ -226,18 +487,6 @@ export const fetchRangeRowsWithCount = async (buildQuery, from, to) => {
     if (error) throw error;
     return { data: [], count: count ?? 0 };
   }
-  let rows = [];
-  let count = null;
-  let cursor = start;
-  while (cursor <= end) {
-    const chunkEnd = Math.min(cursor + PAGE_SIZE - 1, end);
-    const { data, error, count: c } = await buildQuery().range(cursor, chunkEnd);
-    if (error) throw error;
-    if (count === null && typeof c === 'number') count = c;
-    const chunk = data || [];
-    rows = rows.concat(chunk);
-    if (chunk.length < PAGE_SIZE) break;
-    cursor += PAGE_SIZE;
-  }
-  return { data: rows, count: count ?? rows.length };
+  const { data, count } = await fetchPagesParallel(buildQuery, start, end);
+  return { data, count: typeof count === 'number' ? count : data.length };
 };

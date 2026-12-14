@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, Suspense } from 'react';
 import { Outlet } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import Header from './Header';
@@ -29,7 +29,9 @@ const Layout = () => {
 
         <main className="flex-1 flex flex-col p-1 sm:p-2 lg:p-3 overflow-y-auto custom-scrollbar relative z-0 min-h-0">
           <div className="w-full max-w-[1800px] mx-auto flex-1 flex flex-col animate-in fade-in duration-500 min-h-0">
-            <Outlet />
+            <Suspense fallback={null}>
+              <Outlet />
+            </Suspense>
           </div>
         </main>
 

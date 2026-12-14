@@ -44,6 +44,8 @@ import {
 } from 'lucide-react';
 import vprLogo from '../../assets/vpr_logo.png';
 import { DOCS_DATA_CHANGED_EVENT, fetchDocsSidebarBadgeCounts } from '../docs/services/docsApi';
+// Loaded on first hover so the services it pulls in stay out of the first download.
+const prefetchPage = (path) => { import('../lib/prefetch').then(m => m.prefetchPage(path)).catch(() => {}); };
 
 // Icons for the Docs & Subscriptions sub-pages (keyed by PAGE_TABS.docs id).
 const SUB_ICONS = {
@@ -383,6 +385,8 @@ const SidebarContent = ({ menuItems, onClose, isCollapsed = false, user, handleL
             <div key={item.label} className="mb-1">
               <button
                 onClick={item.toggle}
+                onMouseEnter={() => prefetchPage(item.path)}
+                onTouchStart={() => prefetchPage(item.path)}
                 className={`flex items-center justify-between w-full py-3 px-3 rounded-xl transition-all duration-200 group ${item.isOpen
                   ? 'bg-primary/10 text-primary font-medium'
                   : 'text-sidebar-foreground/80 hover:bg-primary/5 hover:text-primary'
@@ -410,6 +414,9 @@ const SidebarContent = ({ menuItems, onClose, isCollapsed = false, user, handleL
                         )}
                         <NavLink
                           to={subItem.path}
+                          onMouseEnter={() => prefetchPage(subItem.path)}
+                          onFocus={() => prefetchPage(subItem.path)}
+                          onTouchStart={() => prefetchPage(subItem.path)}
                           className={({ isActive }) =>
                             `flex items-center gap-2.5 py-2.5 px-3 rounded-lg transition-all duration-200 text-sm ${isActive
                               ? 'text-primary font-medium bg-primary/10'
@@ -437,6 +444,9 @@ const SidebarContent = ({ menuItems, onClose, isCollapsed = false, user, handleL
           <NavLink
             key={item.path}
             to={item.path}
+            onMouseEnter={() => prefetchPage(item.path)}
+            onFocus={() => prefetchPage(item.path)}
+            onTouchStart={() => prefetchPage(item.path)}
             className={({ isActive }) =>
               `flex items-center py-3 px-3 rounded-xl transition-all duration-200 mb-1 group ${isActive
                 ? 'bg-primary/10 text-primary font-medium'

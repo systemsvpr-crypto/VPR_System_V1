@@ -25,6 +25,7 @@ import InformAfterDispatchTable from './components/InformAfterDispatchTable';
 import SkipDeliveredTable from './components/SkipDeliveredTable';
 import FormatMenu from '@/components/FormatMenu';
 import { downloadTable } from '@/lib/spreadsheetIO';
+import { prefetchTab } from '../../lib/prefetch';
 
 const TABS = [
   { id: 'orders', label: 'Orders', icon: ShoppingCart },
@@ -352,7 +353,7 @@ const Sales = () => {
           onTabChange={setActiveTab}
           tabs={visibleTabs.map(tab => ({
             id: tab.id,
-            label: <div className="flex items-center gap-2"><tab.icon size={15} /><span>{tab.label}</span></div>
+            label: <div className="flex items-center gap-2" onMouseEnter={() => prefetchTab('sales', tab.id)} onTouchStart={() => prefetchTab('sales', tab.id)}><tab.icon size={15} /><span>{tab.label}</span></div>
           }))}
         />
       </div>
@@ -375,7 +376,7 @@ const Sales = () => {
                 <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 z-10" size={15} />
                 <Input
                   type="text"
-                  placeholder="Search orders..."
+                  placeholder="Search order no, customer, product..."
                   className="pl-8 h-9 text-xs w-full bg-white shadow-sm border-slate-200"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
@@ -546,7 +547,7 @@ const Sales = () => {
 
       {activeTab === 'smart-dispatch' && (
         <div className="flex flex-col flex-1">
-          <SmartDispatchPlanning godowns={godowns} />
+          <SmartDispatchPlanning godowns={godowns} user={user} onDispatched={loadData} />
         </div>
       )}
 

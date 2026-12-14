@@ -22,6 +22,7 @@ import { canEditOrDelete } from '../../lib/permissions';
 import { useConfirm } from '@/hooks/useConfirm';
 import FormatMenu from '@/components/FormatMenu';
 import { downloadTable } from '@/lib/spreadsheetIO';
+import { prefetchTab } from '../../lib/prefetch';
 
 // "Vendor Approval" (VendorSelectionTable) is planning — picking vendor,
 // rate, qty, expected delivery date. "Approval" (VendorApprovalTable) is the
@@ -239,6 +240,7 @@ const Purchase = () => {
       <div className="flex items-center gap-6 border-b border-slate-200 shrink-0 overflow-x-auto custom-scrollbar">
         {visibleTabs.map((tab) => (
           <button key={tab.id} onClick={() => setActiveTab(tab.id)}
+            onMouseEnter={() => prefetchTab('purchase', tab.id)} onTouchStart={() => prefetchTab('purchase', tab.id)}
             className={`pb-3 text-sm font-medium transition-all flex items-center gap-2 whitespace-nowrap ${activeTab === tab.id
               ? 'text-primary border-b-2 border-primary translate-y-[1px]'
               : 'text-slate-500 hover:text-slate-700'

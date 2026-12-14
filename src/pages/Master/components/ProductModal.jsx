@@ -15,7 +15,7 @@ import { Dropdown } from '@/components/ui/dropdown';
 import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, ModalTitle } from '@/components/ui/modal';
 import { canEditOrDelete } from '@/lib/permissions';
 import { useConfirm } from '@/hooks/useConfirm';
-import { normalizeGroupKey } from '@/lib/productGrouping';
+import { normalizeGroupKey, buildProductGroupName } from '@/lib/productGrouping';
 
 const createEmptyProduct = (defaultUnit = 'bag') => ({
   id: Date.now() + Math.random(),
@@ -147,7 +147,7 @@ const ProductModal = ({
     } else if (editingProduct) {
       let initialGroupId = editingProduct.group_id || '';
       if (!initialGroupId && (editingProduct.brand_name || editingProduct.category)) {
-        const combined = `${(editingProduct.brand_name || '').trim()}${(editingProduct.category || '').trim()}`;
+        const combined = buildProductGroupName(editingProduct.brand_name, editingProduct.category);
         const found = (groups || []).find(g => normalizeGroupKey(g.group_name) === normalizeGroupKey(combined));
         if (found) initialGroupId = found.group_id;
       }
@@ -211,7 +211,7 @@ const ProductModal = ({
     if (isOpen && editingProduct && groups.length > 0) {
       setGroupBlocks(prev => {
         if (prev.length === 1 && !prev[0].group_id && !prev[0].isCreatingNewGroup) {
-          const combined = `${(editingProduct.brand_name || '').trim()}${(editingProduct.category || '').trim()}`;
+          const combined = buildProductGroupName(editingProduct.brand_name, editingProduct.category);
           const found = groups.find(g => normalizeGroupKey(g.group_name) === normalizeGroupKey(combined));
           if (found) {
             return [{ ...prev[0], group_id: found.group_id }];
@@ -336,23 +336,23 @@ const ProductModal = ({
       const g = next[gIdx];
       const updatedBrand = field === 'brand_name' ? value : g.brand_name;
       const updatedCategory = field === 'category' ? value : g.category;
-      const candidateKey = normalizeGroupKey(`${updatedBrand.trim()}${updatedCategory.trim()}`);
+      const candidateKey = normalizeGroupKey(buildProductGroupName(updatedBrand, updatedCategory));
 
       let nextGroupId = g.group_id;
       let nextIsCreatingNewGroup = g.isCreatingNewGroup;
 
-      if (!g.isCreatingNewGroup && g.group_id) {
-        const currentGroup = groups.find(grp => grp.group_id === g.group_id);
+      const matchedGroup = candidateKey
+        ? groups.find(grp => normalizeGroupKey(grp.group_name) === candidateKey)
+        : null;
+
+      if (matchedGroup) {
+        nextGroupId = matchedGroup.group_id;
+        nextIsCreatingNewGroup = false;
+      } else if (g.group_id || g.isCreatingNewGroup) {
+        const currentGroup = g.group_id ? groups.find(grp => grp.group_id === g.group_id) : null;
         if (!currentGroup || normalizeGroupKey(currentGroup.group_name) !== candidateKey) {
-          const matchedGroup = candidateKey
-            ? groups.find(grp => normalizeGroupKey(grp.group_name) === candidateKey)
-            : null;
-          if (matchedGroup) {
-            nextGroupId = matchedGroup.group_id;
-          } else {
-            nextGroupId = '';
-            nextIsCreatingNewGroup = true;
-          }
+          nextGroupId = '';
+          nextIsCreatingNewGroup = true;
         }
       }
 

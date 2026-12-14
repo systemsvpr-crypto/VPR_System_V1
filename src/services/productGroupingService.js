@@ -1,5 +1,5 @@
 import { supabase, fetchAllRows, fetchAllRowsInChunks, fetchRangeRowsWithCount } from '../supabase';
-import { normalizeGroupKey } from '../lib/productGrouping';
+import { normalizeGroupKey, isPpBrand, buildProductGroupName } from '../lib/productGrouping';
 
 export const getGroupDropdownOptions = async () => {
   return fetchAllRows(() => supabase
@@ -87,28 +87,31 @@ export const getGroupsPage = async ({ page = 1, pageSize = 50, search = '' } = {
 };
 
 export const getAllGroups = async () => {
-  const { data: groups, error: groupErr } = await supabase
-    .from('product_groups')
-    .select('*')
-    .order('group_name', { ascending: true });
+  // The three reads below don't depend on each other — they go out together.
+  const [groupRes, memberRes, linkedProducts] = await Promise.all([
+    supabase
+      .from('product_groups')
+      .select('*')
+      .order('group_name', { ascending: true }),
+    // Manually-curated members — someone building a group by hand via this
+    // page's own Add/Edit Group form (the product_group_members join table).
+    supabase
+      .from('product_group_members')
+      .select('*, products:product_id(name, unit)'),
+    // Auto-linked members — every product whose own group_id already points
+    // here (see masterService.js's resolveProductGroupId, which links a
+    // product to its Brand+Category group the moment it's created/edited).
+    // This is how a product actually ends up "in" a group day to day; the
+    // join table above only ever gets rows from a deliberate manual pick.
+    fetchAllRows(() => supabase
+      .from('products')
+      .select('product_id, name, unit, group_id')
+      .not('group_id', 'is', null)),
+  ]);
+  const { data: groups, error: groupErr } = groupRes;
   if (groupErr) throw groupErr;
-
-  // Manually-curated members — someone building a group by hand via this
-  // page's own Add/Edit Group form (the product_group_members join table).
-  const { data: members, error: memberErr } = await supabase
-    .from('product_group_members')
-    .select('*, products:product_id(name, unit)');
+  const { data: members, error: memberErr } = memberRes;
   if (memberErr) throw memberErr;
-
-  // Auto-linked members — every product whose own group_id already points
-  // here (see masterService.js's resolveProductGroupId, which links a
-  // product to its Brand+Category group the moment it's created/edited).
-  // This is how a product actually ends up "in" a group day to day; the
-  // join table above only ever gets rows from a deliberate manual pick.
-  const linkedProducts = await fetchAllRows(() => supabase
-    .from('products')
-    .select('product_id, name, unit, group_id')
-    .not('group_id', 'is', null));
 
   const memberMap = {};
   for (const m of members || []) {
@@ -148,7 +151,7 @@ export const getAllGroups = async () => {
   });
 };
 
-export const createGroup = async ({ group_name, product_ids, created_by }) => {
+export const createGroup = async ({ group_name, product_ids, created_by, production_factory_id }) => {
   const trimmedName = (group_name || '').trim();
   if (!trimmedName) throw new Error('Group name is required.');
 
@@ -166,7 +169,7 @@ export const createGroup = async ({ group_name, product_ids, created_by }) => {
 
   const { data: group, error: groupErr } = await supabase
     .from('product_groups')
-    .insert([{ group_name: trimmedName, created_by }])
+    .insert([{ group_name: trimmedName, created_by, ...(production_factory_id ? { production_factory_id } : {}) }])
     .select()
     .single();
   if (groupErr) throw groupErr;
@@ -201,7 +204,7 @@ const productMatchKey = (brandName, category, productType, mux) =>
 export const renameGroupBrandCategory = async (group_id, { brand_name, category }) => {
   const brand = (brand_name || '').trim();
   const cat = (category || '').trim();
-  const group_name = `${brand}${cat}`;
+  const group_name = buildProductGroupName(brand, cat);
   if (!group_name) throw new Error('Brand name or category is required.');
 
   const { data: groups, error: groupsErr } = await supabase
@@ -244,9 +247,24 @@ export const renameGroupBrandCategory = async (group_id, { brand_name, category 
 };
 
 export const updateGroup = async (group_id, { group_name, product_ids }) => {
+  const trimmedName = (group_name || '').trim();
+  if (!trimmedName) throw new Error('Group name is required.');
+
+  const { data: existing, error: fetchErr } = await supabase
+    .from('product_groups')
+    .select('group_id, group_name');
+  if (fetchErr) throw fetchErr;
+
+  const clash = (existing || []).find(g =>
+    g.group_id !== group_id && normalizeGroupKey(g.group_name) === normalizeGroupKey(trimmedName)
+  );
+  if (clash) {
+    throw new Error(`A group named "${clash.group_name}" already exists.`);
+  }
+
   const { error: groupErr } = await supabase
     .from('product_groups')
-    .update({ group_name })
+    .update({ group_name: trimmedName })
     .eq('group_id', group_id);
   if (groupErr) throw groupErr;
 
@@ -266,6 +284,30 @@ export const updateGroup = async (group_id, { group_name, product_ids }) => {
       .insert(memberRows);
     if (memberErr) throw memberErr;
   }
+};
+
+// group_id -> production_factory_id for groups that have a factory. Returns []
+// (legacy planning behaviour) if the column isn't deployed yet.
+export const getGroupProductionFactories = async () => {
+  try {
+    const rows = await fetchAllRows(() => supabase
+      .from('product_groups')
+      .select('group_id, production_factory_id')
+      .not('production_factory_id', 'is', null));
+    return rows || [];
+  } catch {
+    return [];
+  }
+};
+
+// Sets (or clears, with null) the factory a product group is produced in.
+// Stock is unaffected — this only drives Production Planning's tab/shortage.
+export const updateGroupProductionFactory = async (group_id, production_factory_id) => {
+  const { error } = await supabase
+    .from('product_groups')
+    .update({ production_factory_id: production_factory_id || null })
+    .eq('group_id', group_id);
+  if (error) throw error;
 };
 
 export const deleteGroup = async (group_id) => {
@@ -302,6 +344,7 @@ export const getGroupNameFromItem = (item, groups = []) => {
 
   const brand = item.products?.brand_name || item.brand_name;
   const cat = item.products?.category || item.category;
+  if (isPpBrand(brand)) return 'PP';
   if (brand && cat) return `${brand} ${cat}`.trim();
 
   return '—';

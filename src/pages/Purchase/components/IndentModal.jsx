@@ -416,10 +416,17 @@ const IndentModal = ({ isOpen, onClose, user, onSuccess, editingIndent, products
     });
   };
 
+  // Rate is per Kg, so the amount is always rate * qty-in-Kg: when the row is
+  // entered in Bags, each bag is multiplied by that product's own bag size
+  // (e.g. 25 bags of a 30 Kg product = 750 Kg). Units other than Bag/Kg
+  // pass through unchanged.
   const totalAmount = useMemo(() => {
     return form.items.reduce((sum, item) => {
       const product = allProducts.find(p => p.product_id === item.product_id);
-      return sum + (Number(item.rate) || 0) * getComputedQty(item, product);
+      const raw = getItemRawQty(item);
+      if (raw === '') return sum;
+      const kgQty = convertQty(raw, getItemUnit(item, product), 'kg', getPackagingSize(product));
+      return sum + (Number(item.rate) || 0) * kgQty;
     }, 0);
   }, [form.items, allProducts]);
 

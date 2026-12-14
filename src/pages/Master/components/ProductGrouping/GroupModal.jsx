@@ -1,14 +1,16 @@
 import { useState, useEffect, useMemo } from 'react';
 import { FolderTree, Search, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { getAllGroups, createGroup, updateGroup, deleteGroup, renameGroupBrandCategory } from '../../../../services/productGroupingService';
-import { getAllProducts } from '../../../../services/masterService';
+import { getAllGroups, createGroup, updateGroup, deleteGroup, renameGroupBrandCategory, updateGroupProductionFactory } from '../../../../services/productGroupingService';
+import { getAllProducts, getAllGodowns } from '../../../../services/masterService';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { FieldError, errorInputClass } from '@/components/ui/field-error';
 import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, ModalTitle } from '@/components/ui/modal';
 import { canEditOrDelete } from '@/lib/permissions';
 import { useConfirm } from '@/hooks/useConfirm';
+import { buildProductGroupName } from '@/lib/productGrouping';
+import { isProductionFactory } from '@/lib/productionFactory';
 
 const GroupModal = ({ isOpen, onClose, user, onSuccess, editingGroup, onDelete }) => {
   const confirm = useConfirm();
@@ -22,6 +24,8 @@ const GroupModal = ({ isOpen, onClose, user, onSuccess, editingGroup, onDelete }
   const [deleting, setDeleting] = useState(false);
   const [alreadyGroupedProductIds, setAlreadyGroupedProductIds] = useState(new Set());
   const [errors, setErrors] = useState({});
+  const [factoryId, setFactoryId] = useState('');
+  const [factories, setFactories] = useState([]);
 
   const isEditing = !!editingGroup;
   const canDeleteGroup = canEditOrDelete(user);
@@ -41,7 +45,7 @@ const GroupModal = ({ isOpen, onClose, user, onSuccess, editingGroup, onDelete }
     }
   }, [isOpen, isBrandCategoryGroup, linkedProducts]);
 
-  const derivedGroupName = `${brandName.trim()}${category.trim()}`;
+  const derivedGroupName = buildProductGroupName(brandName, category);
   const buildName = (p) => {
     const base = [brandName, category, p.product_type].map(v => (v || '').trim()).filter(Boolean).join(' ');
     return p.mux?.trim() ? `${base} (${p.mux.trim()})` : base;
@@ -52,6 +56,10 @@ const GroupModal = ({ isOpen, onClose, user, onSuccess, editingGroup, onDelete }
       setErrors({});
       loadProducts();
       loadGroupedProductIds();
+      getAllGodowns()
+        .then(rows => setFactories((rows || []).filter(g => g.is_active !== false && isProductionFactory(g))))
+        .catch(() => toast.error('Failed to load factories'));
+      setFactoryId(editingGroup?.production_factory_id || '');
       if (editingGroup) {
         setGroupName(editingGroup.group_name || '');
         setProductIds((editingGroup.members || []).map(m => m.product_id));
@@ -118,6 +126,7 @@ const GroupModal = ({ isOpen, onClose, user, onSuccess, editingGroup, onDelete }
           brand_name: brandName,
           category,
         });
+        if ((factoryId || null) !== (editingGroup.production_factory_id || null)) await updateGroupProductionFactory(editingGroup.group_id, factoryId);
         toast.success(`Group updated — ${updatedCount} product name${updatedCount === 1 ? '' : 's'} renamed`);
         onClose();
         onSuccess();
@@ -142,12 +151,14 @@ const GroupModal = ({ isOpen, onClose, user, onSuccess, editingGroup, onDelete }
           group_name: groupName.trim(),
           product_ids: (editingGroup.members || []).map(m => m.product_id),
         });
+        if ((factoryId || null) !== (editingGroup.production_factory_id || null)) await updateGroupProductionFactory(editingGroup.group_id, factoryId);
         toast.success('Group updated successfully');
       } else {
         await createGroup({
           group_name: groupName.trim(),
           product_ids: productIds,
           created_by: user?.user_id,
+          production_factory_id: factoryId || null,
         });
         toast.success('Group created successfully');
       }
@@ -247,6 +258,25 @@ const GroupModal = ({ isOpen, onClose, user, onSuccess, editingGroup, onDelete }
                 <FieldError message={errors.groupName} />
               </div>
             )}
+
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">
+                Production Factory <span className="text-slate-400 font-normal">(where this group is produced)</span>
+              </label>
+              <select
+                value={factoryId}
+                onChange={(e) => setFactoryId(e.target.value)}
+                className="w-full h-9 px-3 text-sm rounded-md border border-slate-200 bg-white text-slate-700"
+              >
+                <option value="">Not produced in-house (Purchase Indent)</option>
+                {factories.map(f => (
+                  <option key={f.godown_id} value={f.godown_id}>{f.name}</option>
+                ))}
+              </select>
+              <p className="mt-1 text-[11px] text-slate-400">
+                Only decides where production is planned. Stock stays per godown as before.
+              </p>
+            </div>
 
             {!isEditing && (
               <div>
