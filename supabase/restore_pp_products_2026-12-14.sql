@@ -1,0 +1,56 @@
+-- Restore PP products overwritten on 2026-12-14 ~11:30 UTC by Product Grouping -> Edit Group (renameGroupBrandCategory).
+-- Source: products_export_2026-12-09.csv (pre-incident export) + stock history + order export + whatsapp_logs.
+-- Only touches brand_name, category, name. group_id stays on the consolidated "PP" group.
+-- Each UPDATE checks the row still has the post-incident value, so re-running is harmless.
+BEGIN;
+UPDATE public.products SET brand_name = 'PP', category = '120g', name = 'PP 120g 6*7 (30 kg)' WHERE product_id = 'dc89e507-1866-48a0-88bf-b5c69c47528d' AND name = 'PP 6*7 (30 kg)'; -- opening stock 0 = export 0
+UPDATE public.products SET brand_name = 'PP', category = '120g', name = 'PP 120g 7*7 (30 kg)' WHERE product_id = '5bcc1f27-7222-494b-a39a-8c30d4dd825e' AND name = 'PP 7*7 (30 kg)'; -- opening stock 0 = export 0
+UPDATE public.products SET brand_name = 'PP', category = '120g', name = 'PP 120g 7*9 (30 kg)' WHERE product_id = '5f2c5c96-91b2-4fcd-9ca7-38b0c9ce31d4' AND name = 'PP 7*9 (30 kg)'; -- GUESS: no stock/orders, interchangeable with a12de027
+UPDATE public.products SET brand_name = 'PP', category = '150G', name = 'PP 150G 6*8 (30 Kg)' WHERE product_id = 'ce44fe86-7d45-435f-8804-5dcfb9752769' AND name = 'PP 6*8 (30 Kg)'; -- WhatsApp: order 11-12 & dispatch 12-12 12:54 "PP 150G 6×8 (30 Kg) - Bags: 3"
+UPDATE public.products SET brand_name = 'PP', category = '150g', name = 'PP 150g 18*24 (30 kg)' WHERE product_id = '07a615b8-5a5f-4666-94ce-13bc073fc485' AND name = 'PP 18*24 (30 kg)'; -- unique Size+Mux match in 09-12 export
+UPDATE public.products SET brand_name = 'PP', category = '150g', name = 'PP 150g 18*27 (30 kg)' WHERE product_id = 'c3633ccf-2330-4cb0-bd8b-ce23cf6896d2' AND name = 'PP 18*27 (30 kg)'; -- unique Size+Mux match in 09-12 export
+UPDATE public.products SET brand_name = 'PP', category = '150g', name = 'PP 150g 4*4 (30 kg)' WHERE product_id = '129b82ea-8d29-4932-9887-3c240a170f9a' AND name = 'PP 4*4 (30 kg)'; -- opening stock 2 = export 2
+UPDATE public.products SET brand_name = 'PP', category = '150g', name = 'PP 150g 4*5 (30 kg)' WHERE product_id = 'ad0b7f5f-d432-4e86-a736-fffa1d34553b' AND name = 'PP 4*5 (30 kg)'; -- opening stock 8 = export 8
+UPDATE public.products SET brand_name = 'PP', category = '150g', name = 'PP 150g 6*6 (30 kg)' WHERE product_id = 'c1eaa462-f555-4296-8ce2-ef662dc48eb1' AND name = 'PP 6*6 (30 kg)'; -- opening stock 0 = export 0
+UPDATE public.products SET brand_name = 'PP', category = '150g', name = 'PP 150g 6*7 (30 kg)' WHERE product_id = 'd9b548bb-50a4-4d9d-a1ae-c3dd080902f5' AND name = 'PP 6*7 (30 kg)'; -- opening stock 4 = export 4
+UPDATE public.products SET brand_name = 'PP', category = '150g', name = 'PP 150g 7*9 (30 kg)' WHERE product_id = 'a12de027-df80-482b-b840-d86594af7f15' AND name = 'PP 7*9 (30 kg)'; -- GUESS: no stock/orders, interchangeable with 5f2c5c96
+UPDATE public.products SET brand_name = 'PP', category = '150g', name = 'PP 150g 8*10 (30 kg)' WHERE product_id = '816c74d4-469c-471a-8ebc-574dc81901e0' AND name = 'PP 8*10 (30 kg)'; -- production 5 on 08-12 = export 5
+UPDATE public.products SET brand_name = 'PP', category = '150g', name = 'PP 150g 8*11 (30 kg)' WHERE product_id = 'fdeee0b9-00ae-4ba7-8dea-55f0af331163' AND name = 'PP 8*11 (30 kg)'; -- opening stock 7 = export 7
+UPDATE public.products SET brand_name = 'PP 200g', category = '', name = 'PP 200g 6*6 (30 Kg)' WHERE product_id = '706cbcc1-4a3d-48f8-b71c-c08a8f799e09' AND name = 'PP 6*6 (30 Kg)'; -- created 27-10, only PP 200g product of that size
+UPDATE public.products SET brand_name = 'PP 200g', category = '', name = 'PP 200g 6*7 (30 Kg)' WHERE product_id = '7cbb4eb7-c955-42ed-8632-e6bdfed44364' AND name = 'PP 6*7 (30 Kg)'; -- unique Size+Mux match in 09-12 export
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 10*12 (30 kg)' WHERE product_id = 'ea2ad4d2-179e-44ec-902b-6632f8cb049c' AND name = 'PP 10*12 (30 kg)'; -- unique Size+Mux match in 09-12 export
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 10*14 (30 kg)' WHERE product_id = 'd490db67-c5a2-4ced-a54d-397fc7f0cc4d' AND name = 'PP 10*14 (30 kg)'; -- unique Size+Mux match in 09-12 export
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 10*16 (30 kg)' WHERE product_id = '5618c030-06ed-4506-a32b-dc9a560d1afc' AND name = 'PP 10*16 (30 kg)'; -- unique Size+Mux match in 09-12 export
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 12*14 (30 kg)' WHERE product_id = 'a9229bcb-716c-47da-930a-929c94631ff4' AND name = 'PP 12*14 (30 kg)'; -- unique Size+Mux match in 09-12 export
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 12*16 (30 kg)' WHERE product_id = 'be8520e1-d027-4deb-9d81-b8789a20d1a2' AND name = 'PP 12*16 (30 kg)'; -- unique Size+Mux match in 09-12 export
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 12*18 (30 kg)' WHERE product_id = '03eab072-bcc4-49f6-8b42-95ad034ed5e9' AND name = 'PP 12*18 (30 kg)'; -- unique Size+Mux match in 09-12 export
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 3*3 (30 kg)' WHERE product_id = '4a221d29-3d50-4014-841b-b66a1c254b27' AND name = 'PP 3*3 (30 kg)'; -- unique Size+Mux match in 09-12 export
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 3*4 (30 kg)' WHERE product_id = 'e4b90ba0-c230-4dac-9b27-8b5de80a4157' AND name = 'PP 3*4 (30 kg)'; -- unique Size+Mux match in 09-12 export
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 4*4 (30 kg)' WHERE product_id = 'be1bfff0-0591-48ac-aeee-8eb045811c1f' AND name = 'PP 4*4 (30 kg)'; -- opening stock 4 = export 4
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 4*5 (30 kg)' WHERE product_id = 'c8127f4e-be1e-493f-9842-5bd7ac11ed85' AND name = 'PP 4*5 (30 kg)'; -- opening stock 0 = export 0
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 4*6 (30 kg)' WHERE product_id = '1dda4aa0-72f7-41ea-9429-050a30eb6f78' AND name = 'PP 4*6 (30 kg)'; -- unique Size+Mux match in 09-12 export
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 5*5 (30 kg)' WHERE product_id = '57e4d8a2-661c-4fdd-9f4e-64e91df16a0a' AND name = 'PP 5*5 (30 kg)'; -- unique Size+Mux match in 09-12 export
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 5*6 (30 kg)' WHERE product_id = '2c92382f-e4ca-403d-97db-fec1d65ffe72' AND name = 'PP 5*6 (30 kg)'; -- unique Size+Mux match in 09-12 export
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 5*7 (30 kg)' WHERE product_id = '771cb53f-08cd-4dfd-8924-505e8f1b7efc' AND name = 'PP 5*7 (30 kg)'; -- unique Size+Mux match in 09-12 export
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 5*8 (30 kg)' WHERE product_id = 'defb7f29-864a-4841-9760-1f71e7826987' AND name = 'PP 5*8 (30 kg)'; -- unique Size+Mux match in 09-12 export
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 6*10 (30 kg)' WHERE product_id = '32d691f7-1365-4405-8dfd-9c4a0467683b' AND name = 'PP 6*10 (30 kg)'; -- unique Size+Mux match in 09-12 export
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 6*6 (30 kg)' WHERE product_id = 'cf45e0aa-5dfa-4546-b26e-f4fca3dfcbbb' AND name = 'PP 6*6 (30 kg)'; -- opening stock 6 = export 6
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 6*7 (30 kg)' WHERE product_id = 'c8b80b58-3eb0-4fa4-8388-c31bd66fa6d3' AND name = 'PP 6*7 (30 kg)'; -- opening stock 6 = export 6
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 6*8 (30 kg)' WHERE product_id = '627c8836-aa21-4661-85e8-f6c4035ef568' AND name = 'PP 6*8 (30 kg)'; -- unique Size+Mux match in 09-12 export
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 6*9 (30 kg)' WHERE product_id = 'd2ca963c-9d51-451d-a71f-2d962144ea5b' AND name = 'PP 6*9 (30 kg)'; -- unique Size+Mux match in 09-12 export
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 7*10 (30 kg)' WHERE product_id = 'c0f2e59f-584e-45de-9fd4-1120cff64757' AND name = 'PP 7*10 (30 kg)'; -- unique Size+Mux match in 09-12 export
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 7*11 (30 kg)' WHERE product_id = 'beea7b65-4623-4fd3-a487-36f0f87a064f' AND name = 'PP 7*11 (30 kg)'; -- unique Size+Mux match in 09-12 export
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 7*7 (30 kg)' WHERE product_id = '48547f10-6ea9-4d56-9dfc-6adc83aef760' AND name = 'PP 7*7 (30 kg)'; -- opening stock 10 = export 10
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 7*8 (30 kg)' WHERE product_id = '81aff033-8077-4c11-b7a6-0dbfe88dfbeb' AND name = 'PP 7*8 (30 kg)'; -- unique Size+Mux match in 09-12 export
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 7*9 (30 kg)' WHERE product_id = 'f2d7bba6-2c90-4313-9288-641ec5fc2253' AND name = 'PP 7*9 (30 kg)'; -- order VPR/OR-084 line "PP 51 mic 7*9 (30 kg)" qty 1
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 8*10 (30 kg)' WHERE product_id = 'a067dc60-84b0-44ca-89a8-feed574b13b0' AND name = 'PP 8*10 (30 kg)'; -- opening stock 17 = export 17
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 8*11 (30 kg)' WHERE product_id = '035f02db-e0d7-42ed-bc7b-b80d952ce612' AND name = 'PP 8*11 (30 kg)'; -- opening stock 0 = export 0
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 8*12 (30 kg)' WHERE product_id = 'ebea5be3-ecbc-4bd5-bb04-aa1184608aba' AND name = 'PP 8*12 (30 kg)'; -- unique Size+Mux match in 09-12 export
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 9*11 (30 kg)' WHERE product_id = '9b024dba-7385-43c9-9548-36f154d82ccb' AND name = 'PP 9*11 (30 kg)'; -- unique Size+Mux match in 09-12 export
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 9*12 (30 kg)' WHERE product_id = '2bb6a95c-8d7a-46cd-a6c1-49cd95a6a934' AND name = 'PP 9*12 (30 kg)'; -- unique Size+Mux match in 09-12 export
+UPDATE public.products SET brand_name = 'PP', category = '51 mic', name = 'PP 51 mic 9*13 (30 kg)' WHERE product_id = '3609e18c-5688-49ec-83e0-c8ed40432530' AND name = 'PP 9*13 (30 kg)'; -- unique Size+Mux match in 09-12 export
+-- SKIPPED 81a28833-2bfa-499b-909b-b76125a42749 PP 9*9 (30 Kg): UNKNOWN: created 12-12 after export, no text snapshot found - confirm manually
+-- Expect 46 rows updated in total. Check before COMMIT:
+SELECT brand_name, category, count(*) FROM public.products WHERE brand_name ILIKE 'PP%' AND NOT is_deleted GROUP BY 1, 2 ORDER BY 1, 2;
+-- Expected: PP/''=38, PP/51 mic=31, PP/150g=9, PP/120g=3, PP 200g/''=2, PP/150G=1, plus PP/''=1 for the unresolved 9*9 product (39 total for PP/'').
+COMMIT;

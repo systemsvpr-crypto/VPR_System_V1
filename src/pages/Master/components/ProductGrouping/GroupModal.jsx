@@ -122,12 +122,22 @@ const GroupModal = ({ isOpen, onClose, user, onSuccess, editingGroup, onDelete }
       setErrors({});
       setSubmitting(true);
       try {
-        const { updatedCount } = await renameGroupBrandCategory(editingGroup.group_id, {
-          brand_name: brandName,
-          category,
-        });
+        // Only rename when Brand Name / Category was actually changed: saving just
+        // the production factory must not rewrite every linked product's name.
+        const first = linkedProducts[0];
+        const renamed = brandName.trim() !== (first.brand_name || '').trim()
+          || category.trim() !== (first.category || '').trim();
+        let updatedCount = 0;
+        if (renamed) {
+          ({ updatedCount } = await renameGroupBrandCategory(editingGroup.group_id, {
+            brand_name: brandName,
+            category,
+          }));
+        }
         if ((factoryId || null) !== (editingGroup.production_factory_id || null)) await updateGroupProductionFactory(editingGroup.group_id, factoryId);
-        toast.success(`Group updated — ${updatedCount} product name${updatedCount === 1 ? '' : 's'} renamed`);
+        toast.success(renamed
+          ? `Group updated — ${updatedCount} product name${updatedCount === 1 ? '' : 's'} renamed`
+          : 'Group updated');
         onClose();
         onSuccess();
       } catch (err) {

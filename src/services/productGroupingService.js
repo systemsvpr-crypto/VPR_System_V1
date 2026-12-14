@@ -221,6 +221,17 @@ export const renameGroupBrandCategory = async (group_id, { brand_name, category 
   const linked = allProducts.filter(p => p.group_id === group_id);
   const others = allProducts.filter(p => p.group_id !== group_id);
 
+  // A group can hold products with different Brand/Category (e.g. "PP" holds
+  // PP 51 mic, PP 150g, PP 120g). Renaming would give them all one Brand +
+  // Category and wipe the rest, so only allow it when they all share one.
+  const combos = new Set(linked.map(p =>
+    `${(p.brand_name || '').trim().toLowerCase()}|${(p.category || '').trim().toLowerCase()}`));
+  if (combos.size > 1) {
+    throw new Error(
+      `This group has products with ${combos.size} different Brand Name / Category combinations. ` +
+      'Renaming would overwrite all of them. Edit those products individually instead.');
+  }
+
   // Block the rename if any renamed product would collide with an existing
   // product outside this group (same Brand + Category + Size + Mux).
   const otherKeys = new Map(others.map(p => [productMatchKey(p.brand_name, p.category, p.product_type, p.mux), p]));

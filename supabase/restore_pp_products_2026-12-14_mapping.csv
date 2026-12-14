@@ -1,0 +1,86 @@
+product_id,current_name,restored_brand,restored_category,restored_name,evidence
+ba2bfcf7-94d7-437f-a8e3-3e2f81566ddf,PP 10*12 (30 Kg),PP,,PP 10*12 (30 Kg),unique Size+Mux match in 09-12 export
+39439c61-6de3-4f43-aee1-e88d44082c77,PP 10*14 (30 Kg),PP,,PP 10*14 (30 Kg),unique Size+Mux match in 09-12 export
+f36e6ae5-186b-4822-8bb3-eb47b42507a1,PP 10*16 (30 Kg),PP,,PP 10*16 (30 Kg),unique Size+Mux match in 09-12 export
+4b029180-c358-470e-bc20-481e791aff7d,PP 12*14 (30 Kg),PP,,PP 12*14 (30 Kg),unique Size+Mux match in 09-12 export
+761debc8-5f89-49bd-b006-722334eca05e,PP 12*16 (30 Kg),PP,,PP 12*16 (30 Kg),unique Size+Mux match in 09-12 export
+7e880b6e-b523-4440-9fc9-8caeed772994,PP 12*18 (30 Kg),PP,,PP 12*18 (30 Kg),unique Size+Mux match in 09-12 export
+dc89e507-1866-48a0-88bf-b5c69c47528d,PP 6*7 (30 kg),PP,120g,PP 120g 6*7 (30 kg),opening stock 0 = export 0
+5bcc1f27-7222-494b-a39a-8c30d4dd825e,PP 7*7 (30 kg),PP,120g,PP 120g 7*7 (30 kg),opening stock 0 = export 0
+5f2c5c96-91b2-4fcd-9ca7-38b0c9ce31d4,PP 7*9 (30 kg),PP,120g,PP 120g 7*9 (30 kg),"GUESS: no stock/orders, interchangeable with a12de027"
+88152433-b23b-4788-8431-49830b3ffc28,PP 14*18 (30 kg),PP,,PP 14*18 (30 kg),unique Size+Mux match in 09-12 export
+ce44fe86-7d45-435f-8804-5dcfb9752769,PP 6*8 (30 Kg),PP,150G,PP 150G 6*8 (30 Kg),"WhatsApp: order 11-12 & dispatch 12-12 12:54 ""PP 150G 6×8 (30 Kg) - Bags: 3"""
+07a615b8-5a5f-4666-94ce-13bc073fc485,PP 18*24 (30 kg),PP,150g,PP 150g 18*24 (30 kg),unique Size+Mux match in 09-12 export
+c3633ccf-2330-4cb0-bd8b-ce23cf6896d2,PP 18*27 (30 kg),PP,150g,PP 150g 18*27 (30 kg),unique Size+Mux match in 09-12 export
+129b82ea-8d29-4932-9887-3c240a170f9a,PP 4*4 (30 kg),PP,150g,PP 150g 4*4 (30 kg),opening stock 2 = export 2
+ad0b7f5f-d432-4e86-a736-fffa1d34553b,PP 4*5 (30 kg),PP,150g,PP 150g 4*5 (30 kg),opening stock 8 = export 8
+c1eaa462-f555-4296-8ce2-ef662dc48eb1,PP 6*6 (30 kg),PP,150g,PP 150g 6*6 (30 kg),opening stock 0 = export 0
+d9b548bb-50a4-4d9d-a1ae-c3dd080902f5,PP 6*7 (30 kg),PP,150g,PP 150g 6*7 (30 kg),opening stock 4 = export 4
+a12de027-df80-482b-b840-d86594af7f15,PP 7*9 (30 kg),PP,150g,PP 150g 7*9 (30 kg),"GUESS: no stock/orders, interchangeable with 5f2c5c96"
+816c74d4-469c-471a-8ebc-574dc81901e0,PP 8*10 (30 kg),PP,150g,PP 150g 8*10 (30 kg),production 5 on 08-12 = export 5
+fdeee0b9-00ae-4ba7-8dea-55f0af331163,PP 8*11 (30 kg),PP,150g,PP 150g 8*11 (30 kg),opening stock 7 = export 7
+ff55b281-713a-49e2-9c5e-cbd49b7ecc24,PP 16*20 (30 kg),PP,,PP 16*20 (30 kg),unique Size+Mux match in 09-12 export
+1062466d-1ef6-49a1-a578-4af6eae26d6a,PP 16*22 (30 Kg),PP,,PP 16*22 (30 Kg),unique Size+Mux match in 09-12 export
+706cbcc1-4a3d-48f8-b71c-c08a8f799e09,PP 6*6 (30 Kg),PP 200g,,PP 200g 6*6 (30 Kg),"created 27-10, only PP 200g product of that size"
+7cbb4eb7-c955-42ed-8632-e6bdfed44364,PP 6*7 (30 Kg),PP 200g,,PP 200g 6*7 (30 Kg),unique Size+Mux match in 09-12 export
+ce25606c-cc13-4749-9ef7-43f6182db45d,PP 3*3 (30 Kg),PP,,PP 3*3 (30 Kg),unique Size+Mux match in 09-12 export
+bbe4123a-ce4a-451f-a130-5066a90f71b8,PP 3*4 (30 Kg),PP,,PP 3*4 (30 Kg),unique Size+Mux match in 09-12 export
+394327c1-72b5-4db6-9b3b-427f9cc7bad6,PP 4*4 (30 Kg),PP,,PP 4*4 (30 Kg),unique Size+Mux match in 09-12 export
+7cc4af7f-2d5a-4a84-8b51-620727b9dcbd,PP 4*5 (30 Kg),PP,,PP 4*5 (30 Kg),unique Size+Mux match in 09-12 export
+c34c27ef-722a-4780-ad2d-6b7fd3669d26,PP 4*6 (30 Kg),PP,,PP 4*6 (30 Kg),unique Size+Mux match in 09-12 export
+917b89f9-5dd9-402d-9feb-dd4d45b4d2f5,PP 5*5 (30 Kg),PP,,PP 5*5 (30 Kg),unique Size+Mux match in 09-12 export
+997c28a3-4a47-47f9-b7ec-e1d2bc49245b,PP 5*6 (30 Kg),PP,,PP 5*6 (30 Kg),unique Size+Mux match in 09-12 export
+268c88f7-8915-43b6-8bf4-fe1b785e48fd,PP 5*7 (30 Kg),PP,,PP 5*7 (30 Kg),unique Size+Mux match in 09-12 export
+9245be77-f9a4-4305-858c-318ba7d433b8,PP 5*8 (30 Kg),PP,,PP 5*8 (30 Kg),unique Size+Mux match in 09-12 export
+f84eedf4-7669-4ff1-912a-5c715df57a82,PP 5*9 (30 Kg),PP,,PP 5*9 (30 Kg),unique Size+Mux match in 09-12 export
+ea2ad4d2-179e-44ec-902b-6632f8cb049c,PP 10*12 (30 kg),PP,51 mic,PP 51 mic 10*12 (30 kg),unique Size+Mux match in 09-12 export
+d490db67-c5a2-4ced-a54d-397fc7f0cc4d,PP 10*14 (30 kg),PP,51 mic,PP 51 mic 10*14 (30 kg),unique Size+Mux match in 09-12 export
+5618c030-06ed-4506-a32b-dc9a560d1afc,PP 10*16 (30 kg),PP,51 mic,PP 51 mic 10*16 (30 kg),unique Size+Mux match in 09-12 export
+a9229bcb-716c-47da-930a-929c94631ff4,PP 12*14 (30 kg),PP,51 mic,PP 51 mic 12*14 (30 kg),unique Size+Mux match in 09-12 export
+be8520e1-d027-4deb-9d81-b8789a20d1a2,PP 12*16 (30 kg),PP,51 mic,PP 51 mic 12*16 (30 kg),unique Size+Mux match in 09-12 export
+03eab072-bcc4-49f6-8b42-95ad034ed5e9,PP 12*18 (30 kg),PP,51 mic,PP 51 mic 12*18 (30 kg),unique Size+Mux match in 09-12 export
+4a221d29-3d50-4014-841b-b66a1c254b27,PP 3*3 (30 kg),PP,51 mic,PP 51 mic 3*3 (30 kg),unique Size+Mux match in 09-12 export
+e4b90ba0-c230-4dac-9b27-8b5de80a4157,PP 3*4 (30 kg),PP,51 mic,PP 51 mic 3*4 (30 kg),unique Size+Mux match in 09-12 export
+be1bfff0-0591-48ac-aeee-8eb045811c1f,PP 4*4 (30 kg),PP,51 mic,PP 51 mic 4*4 (30 kg),opening stock 4 = export 4
+c8127f4e-be1e-493f-9842-5bd7ac11ed85,PP 4*5 (30 kg),PP,51 mic,PP 51 mic 4*5 (30 kg),opening stock 0 = export 0
+1dda4aa0-72f7-41ea-9429-050a30eb6f78,PP 4*6 (30 kg),PP,51 mic,PP 51 mic 4*6 (30 kg),unique Size+Mux match in 09-12 export
+57e4d8a2-661c-4fdd-9f4e-64e91df16a0a,PP 5*5 (30 kg),PP,51 mic,PP 51 mic 5*5 (30 kg),unique Size+Mux match in 09-12 export
+2c92382f-e4ca-403d-97db-fec1d65ffe72,PP 5*6 (30 kg),PP,51 mic,PP 51 mic 5*6 (30 kg),unique Size+Mux match in 09-12 export
+771cb53f-08cd-4dfd-8924-505e8f1b7efc,PP 5*7 (30 kg),PP,51 mic,PP 51 mic 5*7 (30 kg),unique Size+Mux match in 09-12 export
+defb7f29-864a-4841-9760-1f71e7826987,PP 5*8 (30 kg),PP,51 mic,PP 51 mic 5*8 (30 kg),unique Size+Mux match in 09-12 export
+32d691f7-1365-4405-8dfd-9c4a0467683b,PP 6*10 (30 kg),PP,51 mic,PP 51 mic 6*10 (30 kg),unique Size+Mux match in 09-12 export
+cf45e0aa-5dfa-4546-b26e-f4fca3dfcbbb,PP 6*6 (30 kg),PP,51 mic,PP 51 mic 6*6 (30 kg),opening stock 6 = export 6
+c8b80b58-3eb0-4fa4-8388-c31bd66fa6d3,PP 6*7 (30 kg),PP,51 mic,PP 51 mic 6*7 (30 kg),opening stock 6 = export 6
+627c8836-aa21-4661-85e8-f6c4035ef568,PP 6*8 (30 kg),PP,51 mic,PP 51 mic 6*8 (30 kg),unique Size+Mux match in 09-12 export
+d2ca963c-9d51-451d-a71f-2d962144ea5b,PP 6*9 (30 kg),PP,51 mic,PP 51 mic 6*9 (30 kg),unique Size+Mux match in 09-12 export
+c0f2e59f-584e-45de-9fd4-1120cff64757,PP 7*10 (30 kg),PP,51 mic,PP 51 mic 7*10 (30 kg),unique Size+Mux match in 09-12 export
+beea7b65-4623-4fd3-a487-36f0f87a064f,PP 7*11 (30 kg),PP,51 mic,PP 51 mic 7*11 (30 kg),unique Size+Mux match in 09-12 export
+48547f10-6ea9-4d56-9dfc-6adc83aef760,PP 7*7 (30 kg),PP,51 mic,PP 51 mic 7*7 (30 kg),opening stock 10 = export 10
+81aff033-8077-4c11-b7a6-0dbfe88dfbeb,PP 7*8 (30 kg),PP,51 mic,PP 51 mic 7*8 (30 kg),unique Size+Mux match in 09-12 export
+f2d7bba6-2c90-4313-9288-641ec5fc2253,PP 7*9 (30 kg),PP,51 mic,PP 51 mic 7*9 (30 kg),"order VPR/OR-084 line ""PP 51 mic 7*9 (30 kg)"" qty 1"
+a067dc60-84b0-44ca-89a8-feed574b13b0,PP 8*10 (30 kg),PP,51 mic,PP 51 mic 8*10 (30 kg),opening stock 17 = export 17
+035f02db-e0d7-42ed-bc7b-b80d952ce612,PP 8*11 (30 kg),PP,51 mic,PP 51 mic 8*11 (30 kg),opening stock 0 = export 0
+ebea5be3-ecbc-4bd5-bb04-aa1184608aba,PP 8*12 (30 kg),PP,51 mic,PP 51 mic 8*12 (30 kg),unique Size+Mux match in 09-12 export
+9b024dba-7385-43c9-9548-36f154d82ccb,PP 9*11 (30 kg),PP,51 mic,PP 51 mic 9*11 (30 kg),unique Size+Mux match in 09-12 export
+2bb6a95c-8d7a-46cd-a6c1-49cd95a6a934,PP 9*12 (30 kg),PP,51 mic,PP 51 mic 9*12 (30 kg),unique Size+Mux match in 09-12 export
+3609e18c-5688-49ec-83e0-c8ed40432530,PP 9*13 (30 kg),PP,51 mic,PP 51 mic 9*13 (30 kg),unique Size+Mux match in 09-12 export
+ad340687-30d5-462f-8974-ff3df131dba5,PP 6*10 (30 Kg),PP,,PP 6*10 (30 Kg),unique Size+Mux match in 09-12 export
+63730294-efea-4f92-9d28-18b1db5e774b,PP 6*12 (30 Kg),PP,,PP 6*12 (30 Kg),unique Size+Mux match in 09-12 export
+4b069ad7-7199-4acc-8104-a937ebeb1deb,PP 6*6 (30 Kg),PP,,PP 6*6 (30 Kg),opening stock 6 = export stock 6
+ccaedaf1-b3a9-431d-9d64-81e07f4954f7,PP 6*7 (30 KG),PP,,PP 6*7 (30 KG),unique Size+Mux match in 09-12 export
+1398e75c-676d-4fe9-ad9c-28f821dae196,PP 6*8 (30 KG),PP,,PP 6*8 (30 KG),unique Size+Mux match in 09-12 export
+65562d5a-cddb-4882-a331-f82aa56a5055,PP 6*9 (30 Kg),PP,,PP 6*9 (30 Kg),unique Size+Mux match in 09-12 export
+c75376d1-4ced-4073-a7b4-0731f44c2395,PP 7*10 (30 KG),PP,,PP 7*10 (30 KG),unique Size+Mux match in 09-12 export
+ff6d3884-f378-472d-a205-1cd5313c3677,PP 7*11 (30 Kg),PP,,PP 7*11 (30 Kg),unique Size+Mux match in 09-12 export
+a6434eb9-0898-4b4f-8199-7e0830aeb7b0,PP 7*12 (30 Kg),PP,,PP 7*12 (30 Kg),unique Size+Mux match in 09-12 export
+eab5c98d-e760-46d8-95b5-1d2dc840528f,PP 7*7 (30 Kg),PP,,PP 7*7 (30 Kg),unique Size+Mux match in 09-12 export
+d740ff08-9de2-4e33-b55a-f8334ecac1f4,PP 7*8 (30 Kg),PP,,PP 7*8 (30 Kg),unique Size+Mux match in 09-12 export
+56164dc1-460e-47a5-a1fe-31c21313a0c2,PP 7*9 (30 KG),PP,,PP 7*9 (30 KG),unique Size+Mux match in 09-12 export
+89e0aac6-21d7-4838-832b-121357182c45,PP 8*10 (30 Kg),PP,,PP 8*10 (30 Kg),unique Size+Mux match in 09-12 export
+f652abf9-b792-4d4c-a98b-5b199e5e2442,PP 8*11 (30 Kg),PP,,PP 8*11 (30 Kg),unique Size+Mux match in 09-12 export
+6215d611-cddc-4ee7-9e85-46dbc634908b,PP 8*12 (30 Kg),PP,,PP 8*12 (30 Kg),unique Size+Mux match in 09-12 export
+f65d8a5d-349b-43a0-8f37-0b7b171a7beb,PP 8*8 (30 Kg),PP,,PP 8*8 (30 Kg),unique Size+Mux match in 09-12 export
+6cd1f19e-3a08-4feb-bda0-bd8693f994a9,PP 8*9 (30 Kg),PP,,PP 8*9 (30 Kg),unique Size+Mux match in 09-12 export
+f9f0e2b9-4770-4d1a-889d-096f97e976b4,PP 9*11 (30 Kg),PP,,PP 9*11 (30 Kg),unique Size+Mux match in 09-12 export
+eb79fae8-a319-45dd-805e-15d4b8539fc9,PP 9*12 (30 Kg),PP,,PP 9*12 (30 Kg),unique Size+Mux match in 09-12 export
+81a28833-2bfa-499b-909b-b76125a42749,PP 9*9 (30 Kg),,,,"UNKNOWN: created 12-12 after export, no text snapshot found - confirm manually"
