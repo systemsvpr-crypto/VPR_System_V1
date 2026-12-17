@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Truck, FileSpreadsheet, AlertCircle } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { bulkAddManualDispatchStock, editTransaction, getStockBalance, getStockBalanceBeforeTxn, getAffectedTransactionsImpact } from '../../../services/stockService';
+import { bulkAddManualDispatchStock, editTransaction, getStockBalance, getStockBalanceBeforeTxn, getAffectedTransactionsImpact, computeTxnAt } from '../../../services/stockService';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { DatePicker } from '@/components/ui/date-picker';
@@ -135,6 +135,7 @@ const DispatchModal = ({ isOpen, onClose, onBulkClick, products, godowns, produc
           txn_type: editingTransaction.txn_type,
           qty: newQty,
           created_at: new Date().toISOString(),
+          txn_at: computeTxnAt(form.txn_date, editingTransaction.txn_type, editingTransaction),
         };
 
         const godownChanged = form.godown_id !== editingTransaction.godown_id;

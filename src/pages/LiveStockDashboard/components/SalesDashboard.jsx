@@ -72,6 +72,8 @@ const formatQty = (val) => {
   return Number(val).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 };
 
+const ALL_CUSTOMERS = '__all__';
+
 const SalesDashboard = () => {
   const [data, setData] = useState([]);
   const [customers, setCustomers] = useState([]);
@@ -83,7 +85,7 @@ const SalesDashboard = () => {
   const [exportingPdf, setExportingPdf] = useState(false);
 
   // Selected customer & group filter
-  const [selectedCustomerId, setSelectedCustomerId] = useState('');
+  const [selectedCustomerId, setSelectedCustomerId] = useState(ALL_CUSTOMERS);
   const [selectedGroupId, setSelectedGroupId] = useState('all');
   const [itemSearch, setItemSearch] = useState('');
 
@@ -140,17 +142,19 @@ const SalesDashboard = () => {
 
   // Clear selection if selected customer is no longer valid
   useEffect(() => {
-    if (selectedCustomerId && sortedCustomers.length > 0) {
+    if (selectedCustomerId && selectedCustomerId !== ALL_CUSTOMERS && sortedCustomers.length > 0) {
       const exists = sortedCustomers.some((c) => c.customer_id === selectedCustomerId);
       if (!exists) {
-        setSelectedCustomerId('');
+        setSelectedCustomerId(ALL_CUSTOMERS);
       }
     }
   }, [sortedCustomers, selectedCustomerId]);
 
+  const isAllCustomers = selectedCustomerId === ALL_CUSTOMERS;
+
   // Resolve current active customer object
   const currentCustomer = useMemo(() => {
-    if (!selectedCustomerId) return null;
+    if (!selectedCustomerId || selectedCustomerId === ALL_CUSTOMERS) return null;
     return (
       sortedCustomers.find(
         (c) => c.customer_id === selectedCustomerId || c.name?.toLowerCase() === selectedCustomerId.toLowerCase()
@@ -167,13 +171,14 @@ const SalesDashboard = () => {
 
   // Customer's order rows
   const customerRows = useMemo(() => {
+    if (isAllCustomers) return data;
     if (!currentCustomer) return [];
     return data.filter(
       (r) =>
         r.customerId === currentCustomer.customer_id ||
         (r.customerName && r.customerName.toLowerCase() === currentCustomer.name?.toLowerCase())
     );
-  }, [data, currentCustomer]);
+  }, [data, currentCustomer, isAllCustomers]);
 
   // Fetch Current Stock and In Transit whenever the customer's items change
   useEffect(() => {
@@ -361,10 +366,17 @@ const SalesDashboard = () => {
   // NEVER displays all product groups on the page!
   const groupsToDisplay = useMemo(() => {
     if (!selectedGroupId || selectedGroupId === 'all') {
+      // In "All Customers" mode nearly every group gets listed, and most have
+      // no rates set — show only groups that actually have a rate.
+      if (isAllCustomers) {
+        return customerPurchasedGroups.filter((g) =>
+          Object.values(g.rank_rates || {}).some((v) => v !== null && v !== undefined && v !== '')
+        );
+      }
       return customerPurchasedGroups;
     }
     return sortedProductGroups.filter((g) => g.group_id === selectedGroupId);
-  }, [customerPurchasedGroups, sortedProductGroups, selectedGroupId]);
+  }, [customerPurchasedGroups, sortedProductGroups, selectedGroupId, isAllCustomers]);
 
   // 2. RIGHT TABLE: Pending Orders
   // Columns: Item Name | Or Date | Qty | Rate
@@ -401,10 +413,11 @@ const SalesDashboard = () => {
 
   // ─── Export to Excel ─────────────────────────────────────────────────────────
   const handleExportExcel = async (format = 'xlsx') => {
-    if (!currentCustomer) {
+    if (!currentCustomer && !isAllCustomers) {
       toast.error('Please select a customer first');
       return;
     }
+    const exportName = isAllCustomers ? 'All Customers' : currentCustomer.name;
 
     try {
       setExportingExcel(true);
@@ -414,16 +427,20 @@ const SalesDashboard = () => {
 
       // Sheet 1: Ordered History
       const wsHistory = workbook.addWorksheet('Ordered History');
-      wsHistory.addRow([`Customer: ${currentCustomer.name}`, `Rank: ${customerRank}`]);
+      wsHistory.addRow(isAllCustomers ? ['Customer: All Customers'] : [`Customer: ${exportName}`, `Rank: ${customerRank}`]);
       wsHistory.addRow([]);
-      wsHistory.addRow(['Item Name', 'Last Delivered', 'Last Rate (₹)', 'Category Rate (₹)', 'Current Stock', 'In Transit Qty', 'In Transit Date']);
+      wsHistory.addRow([
+        'Item Name', 'Last Delivered', 'Last Rate (₹)',
+        ...(isAllCustomers ? [] : ['Category Rate (₹)']),
+        'Current Stock', 'In Transit Qty', 'In Transit Date',
+      ]);
 
       orderedHistoryItems.forEach((it) => {
         wsHistory.addRow([
           it.productName,
           formatDisplayDate(it.lastDeliveredDate),
           it.lastRate ? Number(it.lastRate) : '—',
-          it.categoryRate ? Number(it.categoryRate) : '—',
+          ...(isAllCustomers ? [] : [it.categoryRate ? Number(it.categoryRate) : '—']),
           Number(it.currentStock || 0),
           Number(it.inTransit || 0),
           it.inTransitDate ? formatDisplayDate(it.inTransitDate) : '—',
@@ -432,12 +449,13 @@ const SalesDashboard = () => {
 
       // Sheet 2: Pending Orders
       const wsPending = workbook.addWorksheet('Pending Orders');
-      wsPending.addRow([`Customer: ${currentCustomer.name}`, `Pending Orders Count: ${pendingOrders.length}`]);
+      wsPending.addRow([`Customer: ${exportName}`, `Pending Orders Count: ${pendingOrders.length}`]);
       wsPending.addRow([]);
-      wsPending.addRow(['Item Name', 'Or Date', 'Qty', 'Rate (₹)']);
+      wsPending.addRow([...(isAllCustomers ? ['Customer'] : []), 'Item Name', 'Or Date', 'Qty', 'Rate (₹)']);
 
       pendingOrders.forEach((po) => {
         wsPending.addRow([
+          ...(isAllCustomers ? [po.customerName || '—'] : []),
           po.productName,
           formatDisplayDate(po.orderDate),
           Number(po.pendingQty || 0),
@@ -447,7 +465,7 @@ const SalesDashboard = () => {
 
       await downloadExcelJsWorkbook(
         workbook,
-        `${currentCustomer.name.replace(/[^a-z0-9]/gi, '_')}_Sales_Dashboard`,
+        `${exportName.replace(/[^a-z0-9]/gi, '_')}_Sales_Dashboard`,
         format,
       );
       toast.success(`Excel exported successfully`);
@@ -461,10 +479,11 @@ const SalesDashboard = () => {
 
   // ─── Export to PDF ───────────────────────────────────────────────────────────
   const handleExportPdf = () => {
-    if (!currentCustomer) {
+    if (!currentCustomer && !isAllCustomers) {
       toast.error('Please select a customer first');
       return;
     }
+    const exportName = isAllCustomers ? 'All Customers' : currentCustomer.name;
 
     try {
       setExportingPdf(true);
@@ -472,7 +491,7 @@ const SalesDashboard = () => {
 
       doc.setFontSize(14);
       doc.setTextColor(33, 37, 41);
-      doc.text(`Customer: ${currentCustomer.name} (Rank: ${customerRank})`, 14, 14);
+      doc.text(isAllCustomers ? 'Customer: All Customers' : `Customer: ${exportName} (Rank: ${customerRank})`, 14, 14);
 
       doc.setFontSize(10);
       doc.setTextColor(100);
@@ -487,7 +506,7 @@ const SalesDashboard = () => {
         it.productName,
         formatDisplayDate(it.lastDeliveredDate),
         it.lastRate ? `₹${formatRate(it.lastRate)}` : '—',
-        it.categoryRate ? `₹${formatRate(it.categoryRate)}` : '—',
+        ...(isAllCustomers ? [] : [it.categoryRate ? `₹${formatRate(it.categoryRate)}` : '—']),
         formatQty(it.currentStock),
         it.inTransit > 0
           ? `${formatQty(it.inTransit)}${it.inTransitDate ? ` (${formatDisplayDate(it.inTransitDate)})` : ''}`
@@ -496,7 +515,7 @@ const SalesDashboard = () => {
 
       autoTable(doc, {
         startY: 32,
-        head: [['Item Name', 'Last Delivered', 'Last Rate', 'Category Rate', 'Current Stock', 'In Transit']],
+        head: [['Item Name', 'Last Delivered', 'Last Rate', ...(isAllCustomers ? [] : ['Category Rate']), 'Current Stock', 'In Transit']],
         body: historyData,
         theme: 'grid',
         headStyles: { fillColor: [241, 245, 249], textColor: [30, 41, 59], fontStyle: 'bold' },
@@ -510,6 +529,7 @@ const SalesDashboard = () => {
       doc.text('Pending Orders', 14, nextY);
 
       const pendingData = pendingOrders.map((po) => [
+        ...(isAllCustomers ? [po.customerName || '—'] : []),
         po.productName,
         formatDisplayDate(po.orderDate),
         formatQty(po.pendingQty),
@@ -518,14 +538,14 @@ const SalesDashboard = () => {
 
       autoTable(doc, {
         startY: nextY + 4,
-        head: [['Item Name', 'Order Date', 'Qty', 'Rate']],
+        head: [[...(isAllCustomers ? ['Customer'] : []), 'Item Name', 'Order Date', 'Qty', 'Rate']],
         body: pendingData,
         theme: 'grid',
         headStyles: { fillColor: [241, 245, 249], textColor: [30, 41, 59], fontStyle: 'bold' },
         styles: { fontSize: 8, cellPadding: 2 },
       });
 
-      doc.save(`${currentCustomer.name.replace(/[^a-z0-9]/gi, '_')}_Dashboard.pdf`);
+      doc.save(`${exportName.replace(/[^a-z0-9]/gi, '_')}_Dashboard.pdf`);
       toast.success('PDF exported successfully');
     } catch (err) {
       console.error('PDF export error:', err);
@@ -547,10 +567,13 @@ const SalesDashboard = () => {
               onValueChange={(val) => {
                 setSelectedCustomerId(val);
               }}
-              options={sortedCustomers.map((c) => ({
-                value: c.customer_id,
-                label: c.name,
-              }))}
+              options={[
+                { value: ALL_CUSTOMERS, label: 'All Customers' },
+                ...sortedCustomers.map((c) => ({
+                  value: c.customer_id,
+                  label: c.name,
+                })),
+              ]}
               placeholder={sortedCustomers.length === 0 ? "No customers found" : "Select Customer..."}
               searchPlaceholder="Search customer name..."
               className="h-9 bg-white text-slate-800 font-semibold text-xs sm:text-sm border-slate-200"
@@ -600,11 +623,11 @@ const SalesDashboard = () => {
             Refresh
           </Button>
 
-          <FormatMenu onSelect={handleExportExcel} disabled={exportingExcel || !currentCustomer}>
+          <FormatMenu onSelect={handleExportExcel} disabled={exportingExcel || (!currentCustomer && !isAllCustomers)}>
             <Button
               variant="outline"
               size="sm"
-              disabled={exportingExcel || !currentCustomer}
+              disabled={exportingExcel || (!currentCustomer && !isAllCustomers)}
               className="h-8 px-2.5 text-xs text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border-emerald-200 cursor-pointer"
               title="Export Excel"
             >
@@ -617,7 +640,7 @@ const SalesDashboard = () => {
             variant="outline"
             size="sm"
             onClick={handleExportPdf}
-            disabled={exportingPdf || !currentCustomer}
+            disabled={exportingPdf || (!currentCustomer && !isAllCustomers)}
             className="h-8 px-2.5 text-xs text-red-700 bg-red-50 hover:bg-red-100 border-red-200 cursor-pointer"
             title="Export PDF"
           >
@@ -632,7 +655,7 @@ const SalesDashboard = () => {
           <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-primary mx-auto mb-3"></div>
           <p className="text-xs text-slate-500 font-medium">Loading customer purchased details and pending orders...</p>
         </div>
-      ) : !currentCustomer ? (
+      ) : !currentCustomer && !isAllCustomers ? (
         <div className="p-12 text-center bg-white rounded-xl border border-slate-200 shadow-xs">
           <Users size={40} className="mx-auto text-slate-300 mb-2" />
           <h3 className="text-sm font-semibold text-slate-700">No Customer Selected</h3>
@@ -659,14 +682,16 @@ const SalesDashboard = () => {
             </div>
 
             {/* Table */}
-            <TableScrollSync>
+            <TableScrollSync scrollClassName="max-h-[calc(100vh-300px)] min-h-[200px] overflow-y-auto">
               <table className="w-full text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50/80 font-semibold text-slate-600">
+                <thead className="sticky top-0 z-10">
+                  <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
                     <th className="px-3.5 py-2.5 text-left min-w-[170px]">Item Name</th>
                     <th className="px-3 py-2.5 text-center w-28 whitespace-nowrap">Last Delivered</th>
                     <th className="px-3 py-2.5 text-right w-20 whitespace-nowrap">Last Rate (₹)</th>
-                    <th className="px-3 py-2.5 text-right w-24 whitespace-nowrap">Category Rate (₹)</th>
+                    {!isAllCustomers && (
+                      <th className="px-3 py-2.5 text-right w-24 whitespace-nowrap">Category Rate (₹)</th>
+                    )}
                     <th className="px-3 py-2.5 text-center w-24 whitespace-nowrap">Current Stock</th>
                     <th className="px-3 py-2.5 text-center w-28 whitespace-nowrap">In Transit</th>
                   </tr>
@@ -675,8 +700,8 @@ const SalesDashboard = () => {
                 <tbody className="divide-y divide-slate-100 bg-white">
                   {orderedHistoryItems.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="text-center py-10 text-slate-400 bg-slate-50/30">
-                        No ordered history found for this customer.
+                      <td colSpan={isAllCustomers ? 5 : 6} className="text-center py-10 text-slate-400 bg-slate-50/30">
+                        No ordered history found{isAllCustomers ? '' : ' for this customer'}.
                       </td>
                     </tr>
                   ) : (
@@ -704,10 +729,12 @@ const SalesDashboard = () => {
                             {formatRate(it.lastRate)}
                           </td>
 
-                          {/* 4. Category Rate */}
-                          <td className="px-3 py-2.5 text-right text-slate-900 font-semibold tabular-nums">
-                            {formatRate(it.categoryRate)}
-                          </td>
+                          {/* 4. Category Rate (only for a specific customer) */}
+                          {!isAllCustomers && (
+                            <td className="px-3 py-2.5 text-right text-slate-900 font-semibold tabular-nums">
+                              {formatRate(it.categoryRate)}
+                            </td>
+                          )}
 
                           {/* 5. Current Stock */}
                           <td className="px-3 py-2.5 text-center tabular-nums">
@@ -769,7 +796,7 @@ const SalesDashboard = () => {
                     onValueChange={(val) => setSelectedGroupId(val)}
                     options={[
                       ...(customerPurchasedGroups.length > 0
-                        ? [{ value: 'all', label: 'All Purchased Groups' }]
+                        ? [{ value: 'all', label: isAllCustomers ? 'All Groups with Rates' : 'All Purchased Groups' }]
                         : []),
                       ...sortedProductGroups.map((g) => ({
                         value: g.group_id,
@@ -784,10 +811,10 @@ const SalesDashboard = () => {
               </div>
 
               {/* Ranks & Rates Table */}
-              <TableScrollSync>
+              <TableScrollSync scrollClassName="max-h-[240px] overflow-y-auto">
                 <table className="w-full text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50/80 font-semibold text-slate-600">
+                  <thead className="sticky top-0 z-10">
+                    <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
                       <th className="px-3 py-2 text-left min-w-[110px]">Product Group</th>
                       {displayRanks.map((r) => {
                         const isCustomerRank = customerRank && r.rank_name?.toLowerCase() === customerRank?.toLowerCase();
@@ -814,7 +841,9 @@ const SalesDashboard = () => {
                         <td colSpan={displayRanks.length + 1} className="text-center py-4 text-slate-400">
                           {selectedGroupId && selectedGroupId !== 'all'
                             ? 'No rate information found for this product group.'
-                            : 'No purchased product groups found.'}
+                            : isAllCustomers
+                              ? 'No product group has rank rates set yet.'
+                              : 'No purchased product groups found.'}
                         </td>
                       </tr>
                     ) : (
@@ -858,10 +887,13 @@ const SalesDashboard = () => {
                 </span>
               </div>
 
-              <TableScrollSync>
+              <TableScrollSync scrollClassName="max-h-[calc(100vh-560px)] min-h-[200px] overflow-y-auto">
                 <table className="w-full text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50/80 font-semibold text-slate-600">
+                  <thead className="sticky top-0 z-10">
+                    <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
+                      {isAllCustomers && (
+                        <th className="px-3.5 py-2.5 text-left min-w-[130px]">Customer</th>
+                      )}
                       <th className="px-3.5 py-2.5 text-left min-w-[140px]">Item Name</th>
                       <th className="px-2.5 py-2.5 text-center w-24 whitespace-nowrap">Order Date</th>
                       <th className="px-2.5 py-2.5 text-center w-20 whitespace-nowrap">Qty</th>
@@ -872,8 +904,8 @@ const SalesDashboard = () => {
                   <tbody className="divide-y divide-slate-100 bg-white">
                     {pendingOrders.length === 0 ? (
                       <tr>
-                        <td colSpan={4} className="text-center py-8 text-slate-400 bg-slate-50/30">
-                          No pending orders for this customer{selectedGroupId !== 'all' ? ' in this group' : ''}.
+                        <td colSpan={isAllCustomers ? 5 : 4} className="text-center py-8 text-slate-400 bg-slate-50/30">
+                          No pending orders{isAllCustomers ? '' : ' for this customer'}{selectedGroupId !== 'all' ? ' in this group' : ''}.
                         </td>
                       </tr>
                     ) : (
@@ -882,6 +914,12 @@ const SalesDashboard = () => {
                           key={po.id || idx}
                           className="hover:bg-slate-50/70 transition-colors text-[12px]"
                         >
+                          {isAllCustomers && (
+                            <td className="px-3.5 py-2.5 text-left text-slate-600">
+                              {po.customerName || '—'}
+                            </td>
+                          )}
+
                           {/* 1. Item Name */}
                           <td className="px-3.5 py-2.5 text-left font-medium text-slate-800">
                             {po.productName}

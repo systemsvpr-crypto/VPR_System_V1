@@ -6,20 +6,48 @@ const getTodayLocal = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
+const IN_TXN_TYPES = ['OPEN_STOCK','IN_FACTORY','PRODUCTION_IN','TRANSFER_IN','ADJUSTMENT_IN','PURCHASE_IN','PURCHASE_IN(TPT)'];
+const isInTxnType = (t) => IN_TXN_TYPES.includes(t);
+
+// txn_at is the real moment a stock movement happened; every ledger order
+// (running balance, edit/void checks) uses it instead of created_at, so editing
+// an entry (void + re-insert) cannot reshuffle same-day order.
+//  - same date as the original  -> keep the original txn_at
+//  - IN entry on a new date     -> start of that day (IST)
+//  - OUT entry, today           -> now
+//  - OUT entry, earlier date    -> end of that day (IST)
+// i.e. when the real time is unknown, stock-in counts before stock-out.
+export const computeTxnAt = (txnDate, txnType, original = null) => {
+  if (original?.txn_at && original.txn_date === txnDate) return original.txn_at;
+  if (isInTxnType(txnType)) return `${txnDate}T00:00:00+05:30`;
+  if (txnDate >= getTodayLocal()) return new Date().toISOString();
+  return `${txnDate}T23:59:59+05:30`;
+};
+
+// Single ordering rule for the ledger: date, then txn_at, then stock-in first, then id.
+const compareTxnOrder = (a, b) => {
+  if (a.txn_date !== b.txn_date) return a.txn_date < b.txn_date ? -1 : 1;
+  const av = Date.parse(a.txn_at || a.created_at || '') || 0;
+  const bv = Date.parse(b.txn_at || b.created_at || '') || 0;
+  if (av !== bv) return av - bv;
+  const ai = isInTxnType(a.txn_type) ? 0 : 1;
+  const bi = isInTxnType(b.txn_type) ? 0 : 1;
+  if (ai !== bi) return ai - bi;
+  return String(a.txn_id) < String(b.txn_id) ? -1 : 1;
+};
+
 export const getStockBalanceBeforeTxn = async (productId, godownId, txnId, txnDate) => {
   const { data, error } = await supabase
     .from('transactions')
-    .select('txn_id, qty, txn_type, created_at')
+    .select('txn_id, qty, txn_type, txn_date, txn_at, created_at')
     .eq('product_id', productId)
     .eq('godown_id', godownId)
     .eq('is_void', false)
-    .lte('txn_date', txnDate)
-    .order('txn_date', { ascending: true })
-    .order('created_at', { ascending: true });
+    .lte('txn_date', txnDate);
   if (error) throw error;
 
   let balance = 0;
-  for (const row of data || []) {
+  for (const row of [...(data || [])].sort(compareTxnOrder)) {
     if (row.txn_id === txnId) return balance;
     const inc = ['OPEN_STOCK','IN_FACTORY','PRODUCTION_IN','TRANSFER_IN','ADJUSTMENT_IN','PURCHASE_IN','PURCHASE_IN(TPT)'].includes(row.txn_type) ? Number(row.qty) : -Number(row.qty);
     balance += inc;
@@ -383,20 +411,12 @@ export const runFSG = async (productId, godownId, fromDate, { removeTxnIds = [],
     .eq('product_id', productId)
     .eq('godown_id', godownId)
     .eq('is_void', false)
-    .gte('txn_date', fromDate)
-    .order('txn_date', { ascending: true })
-    .order('created_at', { ascending: true });
+    .gte('txn_date', fromDate);
 
   const remaining = (futureRows || []).filter(r => !removeTxnIds.includes(r.txn_id));
   const merged = [...remaining, ...addRows];
 
-  merged.sort((a, b) => {
-    if (a.txn_date !== b.txn_date) return a.txn_date < b.txn_date ? -1 : 1;
-    const aOs = a.txn_type === 'OPEN_STOCK' ? 0 : 1;
-    const bOs = b.txn_type === 'OPEN_STOCK' ? 0 : 1;
-    if (aOs !== bOs) return aOs - bOs;
-    return (a.created_at || '') < (b.created_at || '') ? -1 : 1;
-  });
+  merged.sort(compareTxnOrder);
 
   let running = anchorBalance;
   for (const row of merged) {
@@ -435,20 +455,12 @@ export const getAffectedTransactionsImpact = async (productId, godownId, fromDat
     .eq('product_id', productId)
     .eq('godown_id', godownId)
     .eq('is_void', false)
-    .gte('txn_date', fromDate)
-    .order('txn_date', { ascending: true })
-    .order('created_at', { ascending: true });
+    .gte('txn_date', fromDate);
 
   const remaining = (futureRows || []).filter(r => !removeTxnIds.includes(r.txn_id));
   const merged = [...remaining, ...addRows];
 
-  merged.sort((a, b) => {
-    if (a.txn_date !== b.txn_date) return a.txn_date < b.txn_date ? -1 : 1;
-    const aOs = a.txn_type === 'OPEN_STOCK' ? 0 : 1;
-    const bOs = b.txn_type === 'OPEN_STOCK' ? 0 : 1;
-    if (aOs !== bOs) return aOs - bOs;
-    return (a.created_at || '') < (b.created_at || '') ? -1 : 1;
-  });
+  merged.sort(compareTxnOrder);
 
   const rows = [];
   let running = anchorBalance;
@@ -587,6 +599,7 @@ export const editTransaction = async (txnId, updates, created_by) => {
 
   const fromDate = txnDate < original.txn_date ? txnDate : original.txn_date;
   const now = new Date().toISOString();
+  const txnAt = computeTxnAt(txnDate, original.txn_type, original);
   const newRow = {
     txn_id: 'new-correction',
     product_id: original.product_id,
@@ -595,6 +608,7 @@ export const editTransaction = async (txnId, updates, created_by) => {
     txn_type: original.txn_type,
     qty,
     created_at: now,
+    txn_at: txnAt,
   };
 
   if (godownId !== original.godown_id) {
@@ -620,6 +634,8 @@ export const editTransaction = async (txnId, updates, created_by) => {
     product_id: original.product_id,
     godown_id: godownId,
     txn_date: txnDate,
+    txn_at: txnAt,
+    updated_at: now,
     txn_type: original.txn_type,
     qty,
     is_void: false,
@@ -715,6 +731,8 @@ export const editTransfer = async (pairId, updates, created_by) => {
   const fromDate = txnDate < outLeg.txn_date ? txnDate : outLeg.txn_date;
   const now = new Date().toISOString();
 
+  const outTxnAt = computeTxnAt(txnDate, 'TRANSFER_OUT', outLeg);
+  const inTxnAt = computeTxnAt(txnDate, 'TRANSFER_IN', inLeg);
   const newOut = {
     txn_id: 'new-out',
     product_id: outLeg.product_id,
@@ -723,6 +741,7 @@ export const editTransfer = async (pairId, updates, created_by) => {
     txn_type: 'TRANSFER_OUT',
     qty,
     created_at: now,
+    txn_at: outTxnAt,
   };
   const newIn = {
     txn_id: 'new-in',
@@ -732,6 +751,7 @@ export const editTransfer = async (pairId, updates, created_by) => {
     txn_type: 'TRANSFER_IN',
     qty,
     created_at: now,
+    txn_at: inTxnAt,
   };
 
   if (fromGodownId !== outLeg.godown_id) {
@@ -771,6 +791,8 @@ export const editTransfer = async (pairId, updates, created_by) => {
         product_id: outLeg.product_id,
         godown_id: fromGodownId,
         txn_date: txnDate,
+        txn_at: outTxnAt,
+        updated_at: now,
         txn_type: 'TRANSFER_OUT',
         qty,
         is_void: false,
@@ -783,6 +805,8 @@ export const editTransfer = async (pairId, updates, created_by) => {
         product_id: inLeg.product_id,
         godown_id: toGodownId,
         txn_date: txnDate,
+        txn_at: inTxnAt,
+        updated_at: now,
         txn_type: 'TRANSFER_IN',
         qty,
         is_void: false,
@@ -976,6 +1000,7 @@ const prepareBulkShiftPlan = async (txnIds, targetDate) => {
       txn_type: oldRow.txn_type,
       qty: Number(oldRow.qty),
       created_at: simCreatedAt,
+      txn_at: computeTxnAt(targetDate, oldRow.txn_type, oldRow),
     });
   };
 
@@ -1066,6 +1091,8 @@ export const bulkShiftTransactionDates = async (txnIds, targetDate, created_by) 
     created_by: created_by ?? null,
     back_dated,
     created_at: createdAt,
+    txn_at: computeTxnAt(targetDate, txnType, orig),
+    updated_at: new Date().toISOString(),
     dispatch_plan_id: orig.dispatch_plan_id ?? null,
     dispatch_number: orig.dispatch_number ?? null,
     lifting_number: orig.lifting_number ?? null,
@@ -1303,7 +1330,7 @@ export const getTransactionsPage = async ({
       `, { count: 'exact' })
       .eq('is_void', false)
       .order('txn_date', { ascending: false })
-      .order('created_at', { ascending: false });
+      .order('txn_at', { ascending: false });
 
     if (product_id && product_id !== 'all') query = query.eq('product_id', product_id);
     if (godown_id && godown_id !== 'all') query = query.eq('godown_id', godown_id);
@@ -1376,7 +1403,7 @@ export const getAllTransactions = async ({ product_id, godown_id, txn_type, from
       `)
       .eq('is_void', false)
       .order('txn_date', { ascending: false })
-      .order('created_at', { ascending: false });
+      .order('txn_at', { ascending: false });
 
     if (product_id && product_id !== 'all') query = query.eq('product_id', product_id);
     if (godown_id && godown_id !== 'all') query = query.eq('godown_id', godown_id);
@@ -1397,10 +1424,10 @@ export const getLedgerForBalances = async ({ product_id, product_ids } = {}) => 
   const makeQuery = (ids) => {
     let query = supabase
       .from('transactions')
-      .select('txn_id, product_id, godown_id, txn_type, qty, txn_date, created_at')
+      .select('txn_id, product_id, godown_id, txn_type, qty, txn_date, txn_at, created_at')
       .eq('is_void', false)
       .order('txn_date', { ascending: true })
-      .order('created_at', { ascending: true })
+      .order('txn_at', { ascending: true })
       .order('txn_id', { ascending: true });
     if (ids && ids.length > 0) {
       query = query.in('product_id', ids);

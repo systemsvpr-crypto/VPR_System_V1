@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { Factory, PackagePlus, FileSpreadsheet } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { addFactoryStock, bulkAddFactoryStock, addProductionStock, bulkAddProductionStock, editTransaction, getStockBalance, getStockBalanceBeforeTxn, getAffectedTransactionsImpact } from '../../../services/stockService';
+import { addFactoryStock, bulkAddFactoryStock, addProductionStock, bulkAddProductionStock, editTransaction, getStockBalance, getStockBalanceBeforeTxn, getAffectedTransactionsImpact, computeTxnAt } from '../../../services/stockService';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { DatePicker } from '@/components/ui/date-picker';
@@ -162,9 +162,8 @@ const FactoryInModal = ({ isOpen, onClose, products, godowns, productStockMap = 
           txn_date: form.txn_date,
           txn_type: editingTransaction.txn_type,
           qty: newQty,
-          created_at: form.txn_date === editingTransaction.txn_date
-            ? editingTransaction.created_at
-            : new Date().toISOString(),
+          created_at: editingTransaction.created_at,
+          txn_at: computeTxnAt(form.txn_date, editingTransaction.txn_type, editingTransaction),
         };
 
         const godownChanged = form.godown_id !== editingTransaction.godown_id;

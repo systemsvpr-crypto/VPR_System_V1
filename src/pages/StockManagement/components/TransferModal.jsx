@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { ArrowLeftRight, ArrowRight, ChevronDown, Package, Search, Warehouse, X } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { bulkTransferStock, editTransfer, getStockBalance, getStockBalanceBeforeTxn, getAffectedTransactionsImpact } from '../../../services/stockService';
+import { bulkTransferStock, editTransfer, getStockBalance, getStockBalanceBeforeTxn, getAffectedTransactionsImpact, computeTxnAt } from '../../../services/stockService';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { DatePicker } from '@/components/ui/date-picker';
@@ -168,6 +168,7 @@ const TransferModal = ({ isOpen, onClose, products, godowns, productStockMap = {
           txn_type: 'TRANSFER_OUT',
           qty: newQty,
           created_at: new Date().toISOString(),
+          txn_at: computeTxnAt(form.txn_date, 'TRANSFER_OUT', outLeg),
         };
         const newIn = {
           txn_id: 'new-in',
@@ -177,6 +178,7 @@ const TransferModal = ({ isOpen, onClose, products, godowns, productStockMap = {
           txn_type: 'TRANSFER_IN',
           qty: newQty,
           created_at: new Date().toISOString(),
+          txn_at: computeTxnAt(form.txn_date, 'TRANSFER_IN', inLeg),
         };
 
         const srcFromDate = form.txn_date < outLeg.txn_date ? form.txn_date : outLeg.txn_date;

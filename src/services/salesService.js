@@ -140,11 +140,13 @@ export const getProductCurrentStockAndTransit = async (productIds) => {
   // Current Stock (from transactions) — the ledger can hold far more than
   // 1000 rows across these product ids, so this must page past Supabase's
   // per-request cap rather than fetch a single unbounded request.
-  const txns = await fetchAllRows(() => supabase
+  // Chunked: with "All Customers" selected this can be hundreds of ids,
+  // which would overflow the request URL in a single .in() filter.
+  const txns = await fetchAllRowsInChunks(productIds, (ids) => supabase
     .from('transactions')
     .select('product_id, qty, txn_type')
     .eq('is_void', false)
-    .in('product_id', productIds));
+    .in('product_id', ids));
 
   const stockMap = {};
   for (const txn of txns || []) {
@@ -159,11 +161,11 @@ export const getProductCurrentStockAndTransit = async (productIds) => {
   // In Transit — lifts not yet Arrived/Received. purchase_deliveries has no
   // product_id/dispatch_qty/arrived_qty columns of its own; product comes
   // through purchase_indent_items, and the lift's qty is received_quantity.
-  const transit = await fetchAllRows(() => supabase
+  const transit = await fetchAllRowsInChunks(productIds, (ids) => supabase
     .from('purchase_deliveries')
     .select('received_quantity, status, delivery_date, expected_delivery_date, purchase_indent_items!inner(product_id)')
     .in('status', ['In Transit', 'In Transport Godown', 'AT TPT GDN'])
-    .in('purchase_indent_items.product_id', productIds));
+    .in('purchase_indent_items.product_id', ids));
 
   const transitMap = {};
   const transitDateMap = {};
