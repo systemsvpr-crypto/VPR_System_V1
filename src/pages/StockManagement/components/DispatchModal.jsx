@@ -129,7 +129,7 @@ const DispatchModal = ({ isOpen, onClose, onBulkClick, products, godowns, produc
         const newQty = Number(form.qty || 0);
         const newRow = {
           txn_id: 'new-correction',
-          product_id: editingTransaction.product_id,
+          product_id: form.product_id,
           godown_id: form.godown_id,
           txn_date: form.txn_date,
           txn_type: editingTransaction.txn_type,
@@ -139,16 +139,17 @@ const DispatchModal = ({ isOpen, onClose, onBulkClick, products, godowns, produc
         };
 
         const godownChanged = form.godown_id !== editingTransaction.godown_id;
+        const productChanged = form.product_id !== editingTransaction.product_id;
         const fromDate = form.txn_date < editingTransaction.txn_date ? form.txn_date : editingTransaction.txn_date;
 
-        if (godownChanged) {
+        if (productChanged || godownChanged) {
           const [oldImpact, newImpact] = await Promise.all([
             getAffectedTransactionsImpact(
               editingTransaction.product_id, editingTransaction.godown_id, editingTransaction.txn_date,
               { removeTxnIds: [editingTransaction.txn_id], addRows: [] }
             ),
             getAffectedTransactionsImpact(
-              editingTransaction.product_id, form.godown_id, form.txn_date,
+              form.product_id, form.godown_id, form.txn_date,
               { removeTxnIds: [], addRows: [newRow] }
             ),
           ]);
@@ -158,7 +159,7 @@ const DispatchModal = ({ isOpen, onClose, onBulkClick, products, godowns, produc
           ]);
         } else {
           const data = await getAffectedTransactionsImpact(
-            editingTransaction.product_id, form.godown_id, fromDate,
+            form.product_id, form.godown_id, fromDate,
             { removeTxnIds: [editingTransaction.txn_id], addRows: [newRow] }
           );
           setImpactData([{ ...data, godownName: godowns.find(g => g.godown_id === form.godown_id)?.name }]);
@@ -171,7 +172,7 @@ const DispatchModal = ({ isOpen, onClose, onBulkClick, products, godowns, produc
     }, 500);
 
     return () => clearTimeout(t);
-  }, [form.qty, form.godown_id, form.txn_date, isOpen, isEditing]);
+  }, [form.qty, form.product_id, form.godown_id, form.txn_date, isOpen, isEditing]);
 
   // Switching Grouping starts its product checklist fresh — a checked
   // product/qty/godown from a previous Grouping shouldn't linger unseen.
@@ -189,7 +190,11 @@ const DispatchModal = ({ isOpen, onClose, onBulkClick, products, godowns, produc
     const stockEntries = productStockMap[product.product_id];
     return stockEntries?.find(s => s.godownId === godownId)?.qty || 0;
   };
-  const isGroupingRowOutOfStock = (product) => !product.allow_negative_stock && getGroupingRowAvailable(product) <= 0;
+  const isGroupingRowOutOfStock = (product) => {
+    const godownId = getGroupingRowGodown(product.product_id);
+    if (!godownId) return false; // no godown selected yet — cannot determine stock
+    return !product.allow_negative_stock && getGroupingRowAvailable(product) <= 0;
+  };
 
   const toggleGroupingProduct = (productId) => {
     const product = groupingProducts.find(p => p.product_id === productId);
@@ -502,7 +507,7 @@ const DispatchModal = ({ isOpen, onClose, onBulkClick, products, godowns, produc
                   <>
                     <div>
                       <label className="block text-sm font-medium text-slate-700 mb-1">Product</label>
-                      <Dropdown value={form.product_id} onValueChange={(v) => { setForm({ ...form, product_id: v }); setErrors(p => ({ ...p, product_id: undefined })); }} options={products.map(p => ({ value: p.product_id, label: p.name }))} placeholder="Select Product" renderOption={renderProductOption} disabled={isEditing} contentClassName="w-full" className={errorInputClass(errors.product_id)}>
+                      <Dropdown value={form.product_id} onValueChange={(v) => { setForm({ ...form, product_id: v }); setErrors(p => ({ ...p, product_id: undefined })); }} options={products.map(p => ({ value: p.product_id, label: p.name }))} placeholder="Select Product" renderOption={renderProductOption} contentClassName="w-full" className={errorInputClass(errors.product_id)}>
                         {selectedProduct?.name}
                       </Dropdown>
                       <FieldError message={errors.product_id} />
