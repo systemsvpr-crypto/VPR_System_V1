@@ -160,9 +160,12 @@ const TransferModal = ({ isOpen, onClose, products, godowns, productStockMap = {
         const inLeg = isOut ? editingTransaction.pair : editingTransaction;
         const crossProduct = outLeg.product_id !== inLeg.product_id;
 
+        const isOutSameProduct = outLeg.product_id === inLeg.product_id;
+        const newOutProductId = form.from_product_id || (isOutSameProduct && form.product_id ? form.product_id : outLeg.product_id);
+        const newInProductId = form.to_product_id || (isOutSameProduct && form.product_id ? form.product_id : inLeg.product_id);
         const newOut = {
           txn_id: 'new-out',
-          product_id: outLeg.product_id,
+          product_id: newOutProductId,
           godown_id: form.from_godown_id,
           txn_date: form.txn_date,
           txn_type: 'TRANSFER_OUT',
@@ -172,7 +175,7 @@ const TransferModal = ({ isOpen, onClose, products, godowns, productStockMap = {
         };
         const newIn = {
           txn_id: 'new-in',
-          product_id: inLeg.product_id,
+          product_id: newInProductId,
           godown_id: form.to_godown_id,
           txn_date: form.txn_date,
           txn_type: 'TRANSFER_IN',
@@ -185,27 +188,30 @@ const TransferModal = ({ isOpen, onClose, products, godowns, productStockMap = {
         const dstFromDate = form.txn_date < inLeg.txn_date ? form.txn_date : inLeg.txn_date;
 
         const srcGodownChanged = form.from_godown_id !== outLeg.godown_id;
+        const srcProductChanged = newOutProductId !== outLeg.product_id;
         const dstGodownChanged = form.to_godown_id !== inLeg.godown_id;
+        const dstProductChanged = newInProductId !== inLeg.product_id;
 
-        const srcPromise = srcGodownChanged
+        const srcPromise = (srcGodownChanged || srcProductChanged)
           ? getAffectedTransactionsImpact(outLeg.product_id, outLeg.godown_id, outLeg.txn_date, { removeTxnIds: [outLeg.txn_id], addRows: [] })
-          : getAffectedTransactionsImpact(outLeg.product_id, form.from_godown_id, srcFromDate, { removeTxnIds: [outLeg.txn_id], addRows: [newOut] });
+          : getAffectedTransactionsImpact(newOutProductId, form.from_godown_id, srcFromDate, { removeTxnIds: [outLeg.txn_id], addRows: [newOut] });
 
-        const dstPromise = dstGodownChanged
+        const dstPromise = (dstGodownChanged || dstProductChanged)
           ? getAffectedTransactionsImpact(inLeg.product_id, inLeg.godown_id, inLeg.txn_date, { removeTxnIds: [inLeg.txn_id], addRows: [] })
-          : getAffectedTransactionsImpact(inLeg.product_id, form.to_godown_id, dstFromDate, { removeTxnIds: [inLeg.txn_id], addRows: [newIn] });
+          : getAffectedTransactionsImpact(newInProductId, form.to_godown_id, dstFromDate, { removeTxnIds: [inLeg.txn_id], addRows: [newIn] });
 
         const [srcImpact, dstImpact] = await Promise.all([srcPromise, dstPromise]);
+        const showProductLabel = newOutProductId !== newInProductId;
         setImpactData([
           {
             ...srcImpact,
             godownName: godowns.find(g => g.godown_id === srcImpact.godownId)?.name,
-            ...(crossProduct ? { productName: products.find(p => p.product_id === outLeg.product_id)?.name } : {}),
+            ...(showProductLabel ? { productName: products.find(p => p.product_id === newOutProductId)?.name } : {}),
           },
           {
             ...dstImpact,
             godownName: godowns.find(g => g.godown_id === dstImpact.godownId)?.name,
-            ...(crossProduct ? { productName: products.find(p => p.product_id === inLeg.product_id)?.name } : {}),
+            ...(showProductLabel ? { productName: products.find(p => p.product_id === newInProductId)?.name } : {}),
           },
         ]);
         setImpactStatus('done');
@@ -216,7 +222,7 @@ const TransferModal = ({ isOpen, onClose, products, godowns, productStockMap = {
     }, 500);
 
     return () => clearTimeout(t);
-  }, [sourceProductId, form.qty, form.from_godown_id, form.to_godown_id, form.txn_date, isOpen, isEditing]);
+  }, [sourceProductId, form.product_id, form.qty, form.from_godown_id, form.to_godown_id, form.txn_date, isOpen, isEditing]);
 
   // Selecting/deselecting a Grouping preserves other selected groups while
   // clearing any removed group's checklist & bulk godown config so stale
@@ -1076,7 +1082,7 @@ const TransferModal = ({ isOpen, onClose, products, godowns, productStockMap = {
                     ) : (
                       <div>
                         <label className="block text-sm font-medium text-slate-700 mb-1">Product</label>
-                        <Dropdown value={form.product_id} onValueChange={(v) => setForm({ ...form, product_id: v })} options={productOptions} placeholder="Select Product" renderOption={renderProductOption} disabled={isEditing} contentClassName="w-full">
+                        <Dropdown value={form.product_id} onValueChange={(v) => setForm({ ...form, product_id: v })} options={productOptions} placeholder="Select Product" renderOption={renderProductOption} contentClassName="w-full">
                           {selectedProduct?.name}
                         </Dropdown>
                       </div>

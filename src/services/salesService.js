@@ -1747,12 +1747,12 @@ const buildDispatchEntries = (plans) => {
       const pkgSize = getPackagingSize(product);
       const unit = (item.Selected_Unit || product.unit || 'bag').toLowerCase();
       const qty = Number(plan.quantity) || 0;
-      const itemBags = convertSalesQty(qty, unit, 'bag', pkgSize);
-      bags += itemBags;
-      const itemKg = convertSalesQty(qty, unit, 'kg', pkgSize);
+      const itemBags = Math.round(convertSalesQty(qty, unit, 'bag', pkgSize) * 100) / 100;
+      bags = Math.round((bags + itemBags) * 100) / 100;
+      const itemKg = Math.round(convertSalesQty(qty, unit, 'kg', pkgSize) * 100) / 100;
       const hasMux = pkgSize > 0 || unit === 'kg';
       if (hasMux && itemKg > 0) {
-        kg += itemKg;
+        kg = Math.round((kg + itemKg) * 100) / 100;
         hasKg = true;
       }
       const rate = Number(item.unit_price) || 0;

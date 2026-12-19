@@ -157,7 +157,7 @@ const FactoryInModal = ({ isOpen, onClose, products, godowns, productStockMap = 
         const newQty = Number(form.qty || 0);
         const newRow = {
           txn_id: 'new-correction',
-          product_id: editingTransaction.product_id,
+          product_id: form.product_id,
           godown_id: form.godown_id,
           txn_date: form.txn_date,
           txn_type: editingTransaction.txn_type,
@@ -167,16 +167,17 @@ const FactoryInModal = ({ isOpen, onClose, products, godowns, productStockMap = 
         };
 
         const godownChanged = form.godown_id !== editingTransaction.godown_id;
+        const productChanged = form.product_id !== editingTransaction.product_id;
         const fromDate = form.txn_date < editingTransaction.txn_date ? form.txn_date : editingTransaction.txn_date;
 
-        if (godownChanged) {
+        if (productChanged || godownChanged) {
           const [oldImpact, newImpact] = await Promise.all([
             getAffectedTransactionsImpact(
               editingTransaction.product_id, editingTransaction.godown_id, editingTransaction.txn_date,
               { removeTxnIds: [editingTransaction.txn_id], addRows: [] }
             ),
             getAffectedTransactionsImpact(
-              editingTransaction.product_id, form.godown_id, form.txn_date,
+              form.product_id, form.godown_id, form.txn_date,
               { removeTxnIds: [], addRows: [newRow] }
             ),
           ]);
@@ -186,7 +187,7 @@ const FactoryInModal = ({ isOpen, onClose, products, godowns, productStockMap = 
           ]);
         } else {
           const data = await getAffectedTransactionsImpact(
-            editingTransaction.product_id, form.godown_id, fromDate,
+            form.product_id, form.godown_id, fromDate,
             { removeTxnIds: [editingTransaction.txn_id], addRows: [newRow] }
           );
           setImpactData([{ ...data, godownName: godowns.find(g => g.godown_id === form.godown_id)?.name }]);
@@ -199,7 +200,7 @@ const FactoryInModal = ({ isOpen, onClose, products, godowns, productStockMap = 
     }, 500);
 
     return () => clearTimeout(t);
-  }, [form.qty, form.godown_id, form.txn_date, isOpen, isEditing]);
+  }, [form.qty, form.product_id, form.godown_id, form.txn_date, isOpen, isEditing]);
 
   // New product saved from the "+ Add New Product" row inside the Product
   // dropdown — make it usable everywhere here and select it straight away,
@@ -500,7 +501,7 @@ const FactoryInModal = ({ isOpen, onClose, products, godowns, productStockMap = 
                   <>
                     <div>
                       <label className="block text-sm font-medium text-slate-700 mb-1">Product</label>
-                      <Dropdown value={form.product_id} onValueChange={(v) => { setForm({ ...form, product_id: v }); setErrors(p => ({ ...p, product_id: undefined })); }} options={allProducts.map(p => ({ value: p.product_id, label: p.name }))} placeholder="Select Product" searchPlaceholder="Search products..." renderOption={renderProductOption} disabled={isEditing} contentClassName="w-full" className={errorInputClass(errors.product_id)}
+                      <Dropdown value={form.product_id} onValueChange={(v) => { setForm({ ...form, product_id: v }); setErrors(p => ({ ...p, product_id: undefined })); }} options={allProducts.map(p => ({ value: p.product_id, label: p.name }))} placeholder="Select Product" searchPlaceholder="Search products..." renderOption={renderProductOption} contentClassName="w-full" className={errorInputClass(errors.product_id)}
                         onAddNew={() => setProductQuickAddOpen(true)} addNewLabel="+ Add New Product">
                         {selectedProduct?.name}
                       </Dropdown>

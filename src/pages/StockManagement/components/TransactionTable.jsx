@@ -143,6 +143,7 @@ const TransactionTable = ({
           { label: 'Godown', className: 'text-center' },
           { label: 'Type', className: 'text-center' },
           { label: 'Lift/Dispatch #', className: 'text-center' },
+          { label: 'Customer / Destination', className: 'text-center' },
           { label: 'Qty', className: 'text-center' },
           { label: balanceScope === 'godown' ? 'Balance (Godown)' : 'Balance', className: 'text-center' },
           { label: 'Actions', className: 'text-center w-20' }
@@ -192,6 +193,9 @@ const TransactionTable = ({
             </td>
             <td className="px-4 py-3 text-center text-slate-500">
               {t.txn_type === 'PURCHASE_IN' ? (t.lifting_number || '—') : (t.dispatch_number || t.lr_number || '—')}
+            </td>
+            <td className="px-4 py-3 text-center text-slate-600">
+              {t.dispatch_plans?.sales_order_items?.sales_orders?.customers?.name || (t.txn_type === 'OUT_GODOWN' ? '—' : '')}
             </td>
             <td className={`px-4 py-3 text-center font-medium tabular-nums ${
               ['OPEN_STOCK','IN_FACTORY','PRODUCTION_IN','TRANSFER_IN','ADJUSTMENT_IN','PURCHASE_IN','PURCHASE_IN(TPT)'].includes(t.txn_type) ? 'text-green-600' : 'text-red-600'

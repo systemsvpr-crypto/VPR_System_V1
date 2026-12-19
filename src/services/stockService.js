@@ -1359,7 +1359,7 @@ export const getTransactionsPage = async ({
         *,
         products ( name, unit ),
         godowns ( name ),
-        dispatch_plans ( dispatch_date )
+        dispatch_plans ( dispatch_date, sales_order_items ( sales_orders ( customers ( name ) ) ) )
       `, { count: 'exact' })
       .eq('is_void', false)
       .order('txn_date', { ascending: false })
@@ -1432,7 +1432,7 @@ export const getAllTransactions = async ({ product_id, godown_id, txn_type, from
         *,
         products ( name, unit ),
         godowns ( name ),
-        dispatch_plans ( dispatch_date )
+        dispatch_plans ( dispatch_date, sales_order_items ( sales_orders ( customers ( name ) ) ) )
       `)
       .eq('is_void', false)
       .order('txn_date', { ascending: false })

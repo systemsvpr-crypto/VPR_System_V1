@@ -326,6 +326,7 @@ const StockManagement = () => {
         'Godown': t.godowns?.name || '-',
         'Type': t.txn_type === 'IN_FACTORY' ? 'GODOWN IN' : t.txn_type.replace(/_/g, ' '),
         'Lift/Dispatch #': t.txn_type === 'PURCHASE_IN' ? (t.lifting_number || '—') : (t.dispatch_number || t.lr_number || '—'),
+        'Customer / Destination': t.dispatch_plans?.sales_order_items?.sales_orders?.customers?.name || '',
         'Qty': `${IN_TYPES.includes(t.txn_type) ? '+' : '-'}${formatQty(t.qty)}`,
         'Balance': exportBalances[t.txn_id] ? formatQty(isGodownScope ? exportBalances[t.txn_id].godown : exportBalances[t.txn_id].product) : '',
       }));

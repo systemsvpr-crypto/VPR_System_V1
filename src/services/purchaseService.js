@@ -2628,6 +2628,7 @@ export const getVendorDashboardData = async (signal) => {
         planning_status,
         approval_status,
         approved_vendor_id,
+        expected_dispatch_date,
         products:product_id(name, unit),
         item_vendor:vendor_id(name),
         purchase_deliveries(
@@ -2698,6 +2699,7 @@ export const getVendorDashboardData = async (signal) => {
         pendingQty,
         liftQty,
         deliveryQty,
+        expectedDispatchDate: item.expected_dispatch_date ? String(item.expected_dispatch_date).split('T')[0] : null,
         expectedDate,
         remark,
         approvalStatus: item.approval_status || 'Pending',

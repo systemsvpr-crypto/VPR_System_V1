@@ -586,6 +586,7 @@ const VendorDashboard = () => {
                   <th className="text-center px-4 py-3 text-xs font-semibold text-red-600 uppercase tracking-wider whitespace-nowrap">Pending</th>
                   <th className="text-center px-4 py-3 text-xs font-semibold text-amber-600 uppercase tracking-wider whitespace-nowrap">Lift Qty</th>
                   <th className="text-center px-4 py-3 text-xs font-semibold text-green-600 uppercase tracking-wider whitespace-nowrap">Delivery Qty</th>
+                  <th className="text-center px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider whitespace-nowrap min-w-[140px]">Expected Dispatch Date</th>
                   <th className="text-center px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider whitespace-nowrap min-w-[130px]">Delivery Expected Date</th>
                   <th className="text-center px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider min-w-[180px]">Remark</th>
                 </tr>
@@ -623,6 +624,13 @@ const VendorDashboard = () => {
                       {row.deliveryQty > 0 ? formatNum(row.deliveryQty) : <span className="text-slate-300">0</span>}
                     </td>
                     <td className="px-4 py-3 text-center text-xs text-slate-600 tabular-nums whitespace-nowrap">
+                      {row.expectedDispatchDate ? (
+                        <span className="bg-purple-50 text-purple-700 px-2 py-0.5 rounded font-medium">{row.expectedDispatchDate}</span>
+                      ) : (
+                        <span className="text-slate-300">—</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-center text-xs text-slate-600 tabular-nums whitespace-nowrap">
                       {row.expectedDate !== '—' ? (
                         <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded font-medium">{row.expectedDate}</span>
                       ) : (
@@ -634,7 +642,7 @@ const VendorDashboard = () => {
                 ))}
                 {paginatedDetailRows.length === 0 && (
                   <tr>
-                    <td colSpan={12} className="px-4 py-12 text-center text-sm text-slate-400">
+                    <td colSpan={13} className="px-4 py-12 text-center text-sm text-slate-400">
                       No items match your search.
                     </td>
                   </tr>
