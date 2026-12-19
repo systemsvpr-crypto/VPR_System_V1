@@ -112,12 +112,13 @@ const addStockInTxn = async (txn_type, { product_id, godown_id, qty, txn_date, c
   if (!godown.is_active) throw new Error('Godown is inactive.');
 
   const back_dated = txn_date < getTodayLocal();
+  const txn_at = computeTxnAt(txn_date, txn_type);
 
   const { data, error } = await supabase
     .from('transactions')
     .insert([{
       product_id, godown_id, txn_date, txn_type,
-      qty: Number(qty), is_void: false, created_by, back_dated,
+      qty: Number(qty), is_void: false, created_by, back_dated, txn_at,
     }])
     .select()
     .single();
@@ -171,9 +172,6 @@ export const transferStock = async ({ product_id, from_product_id, to_product_id
     throw new Error('Source and destination godowns must be different.');
   }
 
-  const available = await getStockBalance(srcProductId, from_godown_id);
-  if (available < Number(qty)) throw new Error(`Cannot transfer ${qty} units. Available stock: ${available}.`);
-
   const { data: destGodown } = await supabase
     .from('godowns')
     .select('is_active')
@@ -183,6 +181,24 @@ export const transferStock = async ({ product_id, from_product_id, to_product_id
 
   const pair_id = crypto.randomUUID();
   const back_dated = txn_date < getTodayLocal();
+  const outTxnAt = computeTxnAt(txn_date, 'TRANSFER_OUT');
+  const inTxnAt  = computeTxnAt(txn_date, 'TRANSFER_IN');
+  const now = new Date().toISOString();
+
+  if (back_dated) {
+    const fsgResult = await runFSG(srcProductId, from_godown_id, txn_date, {
+      removeTxnIds: [],
+      addRows: [{
+        txn_id: 'new-transfer-out',
+        product_id: srcProductId, godown_id: from_godown_id, txn_date,
+        txn_type: 'TRANSFER_OUT', qty: Number(qty), created_at: now, txn_at: outTxnAt,
+      }],
+    });
+    if (!fsgResult.passed) throw new Error(fsgResult.message);
+  } else {
+    const available = await getStockBalance(srcProductId, from_godown_id);
+    if (available < Number(qty)) throw new Error(`Cannot transfer ${qty} units. Available stock: ${available}.`);
+  }
 
   const { data, error } = await supabase
     .from('transactions')
@@ -190,12 +206,12 @@ export const transferStock = async ({ product_id, from_product_id, to_product_id
       {
         product_id: srcProductId, godown_id: from_godown_id, txn_date,
         txn_type: 'TRANSFER_OUT', qty: Number(qty),
-        is_void: false, pair_id, created_by, back_dated,
+        is_void: false, pair_id, created_by, back_dated, txn_at: outTxnAt,
       },
       {
         product_id: dstProductId, godown_id: to_godown_id, txn_date,
         txn_type: 'TRANSFER_IN', qty: Number(qty),
-        is_void: false, pair_id, created_by, back_dated,
+        is_void: false, pair_id, created_by, back_dated, txn_at: inTxnAt,
       },
     ])
     .select();
@@ -302,17 +318,32 @@ export const dispatchStock = async ({ product_id, godown_id, qty, txn_date, crea
   if (txn_date > getTodayLocal()) throw new Error('Transaction date cannot be in the future.');
 
   const product = await getProduct(product_id);
-  const available = await getStockBalance(product_id, godown_id);
-
-  if (available < Number(qty) && !product.allow_negative_stock) {
-    throw new Error(`Insufficient stock. Available: ${available}, Requested: ${qty}. Entry blocked.`);
-  }
-
   const back_dated = txn_date < getTodayLocal();
+  const txnAt = computeTxnAt(txn_date, 'OUT_GODOWN');
+
+  if (back_dated) {
+    // For back-dated dispatches, simulate the full timeline from txn_date to
+    // catch cases where inserting here makes a future balance go negative
+    // (current-balance check alone misses this when prior entries were added later).
+    const fsgResult = await runFSG(product_id, godown_id, txn_date, {
+      removeTxnIds: [],
+      addRows: [{
+        txn_id: 'new-dispatch',
+        product_id, godown_id, txn_date, txn_type: 'OUT_GODOWN',
+        qty: Number(qty), created_at: new Date().toISOString(), txn_at: txnAt,
+      }],
+    });
+    if (!fsgResult.passed) throw new Error(fsgResult.message);
+  } else {
+    const available = await getStockBalance(product_id, godown_id);
+    if (available < Number(qty) && !product.allow_negative_stock) {
+      throw new Error(`Insufficient stock. Available: ${available}, Requested: ${qty}. Entry blocked.`);
+    }
+  }
 
   const insertPayload = {
     product_id, godown_id, txn_date, txn_type: 'OUT_GODOWN',
-    qty: Number(qty), is_void: false, created_by, back_dated,
+    qty: Number(qty), is_void: false, created_by, back_dated, txn_at: txnAt,
   };
   if (dispatch_plan_id) insertPayload.dispatch_plan_id = dispatch_plan_id;
   if (dispatch_number) insertPayload.dispatch_number = dispatch_number;
@@ -582,7 +613,8 @@ export const editTransaction = async (txnId, updates, created_by) => {
   const isLinkedDispatch = !!original.dispatch_plan_id;
   const txnDate = isLinkedDispatch && requestedDate > today ? today : requestedDate;
   if (!isLinkedDispatch && txnDate > today) throw new Error('Transaction date cannot be in the future.');
-  if (updates.product_id && updates.product_id !== original.product_id) throw new Error('Product cannot be changed. Void this transaction and create a new one.');
+  const productId = (updates.product_id && updates.product_id !== original.product_id) ? updates.product_id : original.product_id;
+  const productChanged = productId !== original.product_id;
 
   const godownId = updates.godown_id || original.godown_id;
   if (godownId !== original.godown_id) {
@@ -602,7 +634,7 @@ export const editTransaction = async (txnId, updates, created_by) => {
   const txnAt = computeTxnAt(txnDate, original.txn_type, original);
   const newRow = {
     txn_id: 'new-correction',
-    product_id: original.product_id,
+    product_id: productId,
     godown_id: godownId,
     txn_date: txnDate,
     txn_type: original.txn_type,
@@ -611,10 +643,10 @@ export const editTransaction = async (txnId, updates, created_by) => {
     txn_at: txnAt,
   };
 
-  if (godownId !== original.godown_id) {
+  if (productChanged || godownId !== original.godown_id) {
     const oldRes = await runFSG(original.product_id, original.godown_id, original.txn_date, { removeTxnIds: [txnId], addRows: [] });
     if (!oldRes.passed) throw new Error(oldRes.message);
-    const newRes = await runFSG(original.product_id, godownId, txnDate, { removeTxnIds: [], addRows: [newRow] });
+    const newRes = await runFSG(productId, godownId, txnDate, { removeTxnIds: [], addRows: [newRow] });
     if (!newRes.passed) throw new Error(newRes.message);
   } else {
     const res = await runFSG(original.product_id, godownId, fromDate, { removeTxnIds: [txnId], addRows: [newRow] });
@@ -631,7 +663,7 @@ export const editTransaction = async (txnId, updates, created_by) => {
   if (voidErr) throw voidErr;
 
   const newTxnPayload = {
-    product_id: original.product_id,
+    product_id: productId,
     godown_id: godownId,
     txn_date: txnDate,
     txn_at: txnAt,
@@ -707,11 +739,12 @@ export const editTransfer = async (pairId, updates, created_by) => {
 
   const txnDate = updates.txn_date || outLeg.txn_date;
   if (txnDate > getTodayLocal()) throw new Error('Transaction date cannot be in the future.');
-  if (updates.from_product_id && updates.from_product_id !== outLeg.product_id) throw new Error('Source product cannot be changed.');
-  if (updates.to_product_id && updates.to_product_id !== inLeg.product_id) throw new Error('Destination product cannot be changed.');
-  if (updates.product_id && outLeg.product_id === inLeg.product_id && updates.product_id !== outLeg.product_id) {
-    throw new Error('Product cannot be changed.');
-  }
+  // Determine effective product IDs — allow changing them on edit.
+  const isSameProduct = outLeg.product_id === inLeg.product_id;
+  const newOutProductId = updates.from_product_id || (isSameProduct && updates.product_id ? updates.product_id : outLeg.product_id);
+  const newInProductId = updates.to_product_id || (isSameProduct && updates.product_id ? updates.product_id : inLeg.product_id);
+  const outProductChanged = newOutProductId !== outLeg.product_id;
+  const inProductChanged = newInProductId !== inLeg.product_id;
 
   const fromGodownId = updates.from_godown_id || outLeg.godown_id;
   const toGodownId = updates.to_godown_id || inLeg.godown_id;
@@ -735,7 +768,7 @@ export const editTransfer = async (pairId, updates, created_by) => {
   const inTxnAt = computeTxnAt(txnDate, 'TRANSFER_IN', inLeg);
   const newOut = {
     txn_id: 'new-out',
-    product_id: outLeg.product_id,
+    product_id: newOutProductId,
     godown_id: fromGodownId,
     txn_date: txnDate,
     txn_type: 'TRANSFER_OUT',
@@ -745,7 +778,7 @@ export const editTransfer = async (pairId, updates, created_by) => {
   };
   const newIn = {
     txn_id: 'new-in',
-    product_id: inLeg.product_id,
+    product_id: newInProductId,
     godown_id: toGodownId,
     txn_date: txnDate,
     txn_type: 'TRANSFER_IN',
@@ -754,23 +787,23 @@ export const editTransfer = async (pairId, updates, created_by) => {
     txn_at: inTxnAt,
   };
 
-  if (fromGodownId !== outLeg.godown_id) {
+  if (outProductChanged || fromGodownId !== outLeg.godown_id) {
     const oldSrc = await runFSG(outLeg.product_id, outLeg.godown_id, outLeg.txn_date, { removeTxnIds: [outLeg.txn_id], addRows: [] });
     if (!oldSrc.passed) throw new Error(oldSrc.message);
-    const newSrc = await runFSG(outLeg.product_id, fromGodownId, txnDate, { removeTxnIds: [], addRows: [newOut] });
+    const newSrc = await runFSG(newOutProductId, fromGodownId, txnDate, { removeTxnIds: [], addRows: [newOut] });
     if (!newSrc.passed) throw new Error(newSrc.message);
   } else {
-    const src = await runFSG(outLeg.product_id, fromGodownId, fromDate, { removeTxnIds: [outLeg.txn_id], addRows: [newOut] });
+    const src = await runFSG(newOutProductId, fromGodownId, fromDate, { removeTxnIds: [outLeg.txn_id], addRows: [newOut] });
     if (!src.passed) throw new Error(src.message);
   }
 
-  if (toGodownId !== inLeg.godown_id) {
+  if (inProductChanged || toGodownId !== inLeg.godown_id) {
     const oldDst = await runFSG(inLeg.product_id, inLeg.godown_id, inLeg.txn_date, { removeTxnIds: [inLeg.txn_id], addRows: [] });
     if (!oldDst.passed) throw new Error(oldDst.message);
-    const newDst = await runFSG(inLeg.product_id, toGodownId, txnDate, { removeTxnIds: [], addRows: [newIn] });
+    const newDst = await runFSG(newInProductId, toGodownId, txnDate, { removeTxnIds: [], addRows: [newIn] });
     if (!newDst.passed) throw new Error(newDst.message);
   } else {
-    const dst = await runFSG(inLeg.product_id, toGodownId, fromDate, { removeTxnIds: [inLeg.txn_id], addRows: [newIn] });
+    const dst = await runFSG(newInProductId, toGodownId, fromDate, { removeTxnIds: [inLeg.txn_id], addRows: [newIn] });
     if (!dst.passed) throw new Error(dst.message);
   }
 
@@ -788,7 +821,7 @@ export const editTransfer = async (pairId, updates, created_by) => {
     .from('transactions')
     .insert([
       {
-        product_id: outLeg.product_id,
+        product_id: newOutProductId,
         godown_id: fromGodownId,
         txn_date: txnDate,
         txn_at: outTxnAt,
@@ -802,7 +835,7 @@ export const editTransfer = async (pairId, updates, created_by) => {
         back_dated,
       },
       {
-        product_id: inLeg.product_id,
+        product_id: newInProductId,
         godown_id: toGodownId,
         txn_date: txnDate,
         txn_at: inTxnAt,
